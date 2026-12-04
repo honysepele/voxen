@@ -1,51 +1,45 @@
-# Voxen
+# Voxen Android
 
-Voxen adalah repositori contoh yang berisi proyek **Vox** – sebuah aplikasi open‑source untuk mengelola dan memanipulasi data suara dalam format WAV, MP3, dan format audio lainnya. Proyek ini ditulis dalam bahasa Kotlin/Java (untuk bagian backend) dan JavaScript/TypeScript (untuk CLI dan UI web) dan menggunakan beberapa library populer seperti **JLayer** untuk decoding MP3, **TarsosDSP** untuk pemrosesan audio real‑time, dan **Exposed** (jika menggunakan Kotlin) atau **Jackson** untuk serialisasi JSON.
+Voxen adalah aplikasi Android open‑source yang memudahkan pengguna mengelola dan memanipulasi berkas audio (WAV, MP3, OGG, FLAC) di perangkat Android. Aplikasi ini menyediakan fitur import, export, konversi format, dan pengeditan dasar seperti normalisasi volume.
 
-## Fitur utama
-- **Import & Export**: Mengimpor file audio ke dalam format WAV, MP3, OGG, FLAC, dan mengkonversinya antar format.
-- **Preprocessing**: Normalisasi volume, penghapusan noise, dan filtering frekuensi.
-- **Transkripsi**: Integrasi dengan Speech‑to‑Text API (Google Cloud Speech, Whisper, dll.) untuk menghasilkan teks.
-- **Annotasi & Metadata**: Menambahkan tag metadata (artist, album, genre) serta anotasi transkripsi berbasis waktu.
-- **CLI & Web UI**: Alat command‑line untuk automasi batch dan web interface berbasis React untuk interaksi manusia.
+## Fitur
+- **Import** berkas audio dari penyimpanan lokal.
+- **Export** berkas audio ke format WAV, MP3, OGG, atau FLAC.
+- **Konversi** antar format audio.
+- **Normalisasi** volume untuk meningkatkan kualitas.
+- **Antarmuka sederhana** berbasis Material Design.
 
-## Struktur Direktori
+## Struktur Proyek
 ```
-voxen/
-├── src/
-│   ├── main/
-│   │   ├── kotlin/            # backend (Kotlin)
-│   │   └── js/                # frontend (TypeScript/React)
-│   └── test/                 # unit tests
-├── resources/                 # konfigurasi dan asset
-├── docs/                      # dokumentasi teknis
-├── .github/                   # GitHub Actions workflows
+Voxen/
+├── app/
+│   ├── src/main/
+│   │   ├── java/com/voxen/browser/   # kode Java
+│   │   ├── res/                       # sumber daya
+│   │   └── AndroidManifest.xml
+│   └── build.gradle
+├── gradle.properties
+├── build.gradle
+├── settings.gradle
 └── README.md
 ```
 
-## Cara Menjalankan
-1. **Clone repositori**
-   ```bash
-   git clone https://github.com/<username>/voxen.git
-   cd voxen
+## Persyaratan
+- Android SDK 34 (compileSdk 34)
+- Gradle 8.9
+- Kotlin 1.9.24
+- Gradle wrapper (jika tidak ada, jalankan `./gradlew wrapper --gradle-version 8.9`).
+
+## Cara Bangun & Jalankan
+1. Clone repo.
+2. Jalankan di Android Studio atau perintah Gradle:
+   ```sh
+   ./gradlew assembleDebug --no-daemon
    ```
-2. **Build**
-   - Untuk backend (Kotlin) menggunakan Gradle:
-     ```bash
-     ./gradlew build
-     ```
-   - Untuk frontend (React):
-     ```bash
-     npm install
-     npm run build
-     ```
-3. **Jalankan**
-   ```bash
-   java -jar build/libs/voxen.jar
-   ```
+3. Install APK pada perangkat Android.
 
 ## Kontribusi
-Silakan buka issue atau pull request. Pastikan unit tests lulus dengan `./gradlew test` dan linting dijalankan via ESLint di frontend.
+Silakan kirim Pull Request untuk menambah fitur, memperbaiki bug, atau meningkatkan dokumentasi.
 
 ## Lisensi
-MIT License. Lihat file `LICENSE`.
+Proyek ini dilisensikan di bawah MIT License.
