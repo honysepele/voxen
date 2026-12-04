@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Voxen</string>
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0E0E10</item>
+        <item name="android:colorAccent">#0A84FF</item>
+    </style>
+</resources>
