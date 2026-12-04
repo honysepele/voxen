@@ -788,9 +788,7 @@ class MainActivity : Activity() {
         val tv = mono()
         fun fill() {
             val snap = synchronized(consoleMsgs) { consoleMsgs.toList() }
-            tv.text = if (snap.isEmpty()) "Konsol kosong. Pesan console.log dari halaman akan muncul di sini." else snap.joinToString("
-
-")
+            tv.text = if (snap.isEmpty()) "Konsol kosong. Pesan console.log dari halaman akan muncul di sini." else snap.joinToString("\n\n")
         }
         fill()
         d = sheet("Konsol", ScrollView(this).apply { addView(tv) }, listOf(
@@ -834,7 +832,9 @@ class MainActivity : Activity() {
             "Tab terbuka: ${tabs.size}",
             "Ekstensi aktif: ${loadExts().count { it.on }}"
         ).joinToString("\n\n")
-        sheet("Info halaman", mono().apply { this.text = text }, listOf(act("Tutup") { }), 0.7f)
+        var d: Dialog? = null
+        d = sheet("Info halaman", ScrollView(this).apply { addView(mono().apply { this.text = text }) },
+            listOf(act("Tutup") { d?.dismiss() }), 0.7f)
     }
 
     private fun evalSheet() {
