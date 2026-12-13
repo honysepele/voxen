@@ -33,7 +33,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
-private class Row(val icon: Int, val title: String, val sub: String?, val onClose: (() -> Unit)?, val onClick: () -> Unit)
+private class Row(val icon: Int, val title: String, val sub: String?, val onClose: (() -> Unit)?, val onClick: () -> Unit) {
+    /** Bila diisi, baris menampilkan logo asli situs (favicon) menggantikan ikon. */
+    var host: String? = null
+}
 
 class MainActivity : Activity() {
     private val tabs = mutableListOf<WebView>()
@@ -49,10 +52,14 @@ class MainActivity : Activity() {
     private lateinit var lock: ImageView
     private lateinit var reload: ImageView
     private lateinit var homeView: View
+    private lateinit var topWrap: View
+    private lateinit var bottomWrap: View
+    private lateinit var fab: View
     private var homeCol: LinearLayout? = null
     private lateinit var prefs: SharedPreferences
     private var loading = false
     private var wvVer = 0
+    private var fullUi = false
     @Volatile private var lite = false
     @Volatile private var adblock = true
     @Volatile private var jsOn = true
@@ -143,6 +150,19 @@ class MainActivity : Activity() {
     private fun lightBars() = if (night) 0 else
         View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
 
+    private fun immersiveFlags() = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+
+    /** Atur bar sistem: hilang total saat layar penuh, normal (hitam/putih) bila tidak. */
+    private fun applySystemUi() {
+        window.decorView.systemUiVisibility = if (fullUi) immersiveFlags() else lightBars()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && customView == null) applySystemUi()
+    }
+
     // ---------- lifecycle ----------
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -176,15 +196,17 @@ class MainActivity : Activity() {
         }
         reload = icon(R.drawable.ic_refresh, cSub) {
             if (loading) cur.stopLoading() else if (cur !in homeTabs) cur.reload() }
+        // Kolom alamat: kapsul kaca melayang tanpa latar penuh
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rect(cField, 22); setPadding(dp(14), 0, dp(2), 0)
+            background = rect(cGlass, 22, cLine); setPadding(dp(14), 0, dp(2), 0)
             addView(lock, lp(dp(16), dp(16))); addView(url, lp(0, -1, 1f)); addView(reload, lp(dp(40), dp(40)))
         }
-        root.addView(FrameLayout(this).apply {
+        topWrap = FrameLayout(this).apply {
             setPadding(dp(12), dp(8), dp(12), dp(6))
             addView(pill, FrameLayout.LayoutParams(-1, dp(44)))
-        }, lp(-1, -2))
+        }
+        root.addView(topWrap, lp(-1, -2))
 
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100; progressTintList = ColorStateList.valueOf(cAccent)
@@ -213,13 +235,27 @@ class MainActivity : Activity() {
             addView(tabWrap, lp(0, -1, 1f))
             addView(icon(R.drawable.ic_more, cText) { menu() }, lp(0, -1, 1f))
         }
-        root.addView(FrameLayout(this).apply {
+        bottomWrap = FrameLayout(this).apply {
             setPadding(dp(14), dp(6), dp(14), dp(8))
             addView(capsule, FrameLayout.LayoutParams(-1, dp(54)))
-        }, lp(-1, -2))
+        }
+        root.addView(bottomWrap, lp(-1, -2))
+
+        // Tombol kaca kecil saat layar penuh: ketuk = menu, tahan = keluar layar penuh
+        fab = ImageView(this).apply {
+            setImageResource(R.drawable.ic_more); setColorFilter(cText); scaleType = ImageView.ScaleType.CENTER
+            background = rect(cGlass, 23, cLine); visibility = View.GONE
+            setOnClickListener { menu() }
+            setOnLongClickListener { setFullscreen(false); true }
+        }
+        val frame = FrameLayout(this).apply {
+            addView(root, FrameLayout.LayoutParams(-1, -1))
+            addView(fab, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.BOTTOM or Gravity.END).apply {
+                setMargins(0, 0, dp(16), dp(28)) })
+        }
 
         homeView = buildHome()
-        setContentView(root)
+        setContentView(frame)
 
         wvVer = Regex("Chrome/(\\d+)").find(WebSettings.getDefaultUserAgent(this))?.groupValues?.get(1)?.toIntOrNull() ?: 0
         val d = intent?.data?.toString()
@@ -238,6 +274,16 @@ class MainActivity : Activity() {
         }
         // Ekstensi yang dipasang dari sumbernya diperiksa & diperbarui otomatis
         window.decorView.postDelayed({ autoUpdateExts() }, 3000)
+    }
+
+    /** Layar penuh: semua UI (kolom alamat, bilah bawah, bar sistem) disembunyikan. */
+    private fun setFullscreen(on: Boolean) {
+        fullUi = on
+        topWrap.visibility = if (on) View.GONE else View.VISIBLE
+        bottomWrap.visibility = if (on) View.GONE else View.VISIBLE
+        fab.visibility = if (on) View.VISIBLE else View.GONE
+        applySystemUi()
+        if (on) toast("Layar penuh. Ketuk ⋯ untuk menu, tahan ⋯ untuk keluar")
     }
 
     private fun webviewDialog() {
@@ -432,15 +478,14 @@ class MainActivity : Activity() {
         if (customView != null) { cb.onCustomViewHidden(); return }
         customView = v; customCb = cb; v.setBackgroundColor(Color.BLACK)
         (window.decorView as ViewGroup).addView(v, FrameLayout.LayoutParams(-1, -1))
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        window.decorView.systemUiVisibility = immersiveFlags()
     }
 
     private fun hideCustom() {
         val v = customView ?: return
         (v.parent as? ViewGroup)?.removeView(v); customView = null
         customCb?.onCustomViewHidden(); customCb = null
-        window.decorView.systemUiVisibility = lightBars()
+        applySystemUi()
     }
 
     override fun onActivityResult(rq: Int, rs: Int, d: Intent?) {
@@ -583,7 +628,19 @@ class MainActivity : Activity() {
     private fun rowView(r: Row): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(20), dp(6), dp(8), dp(6)); minimumHeight = dp(52); ripple(this, false)
-        if (r.icon != 0) addView(ImageView(context).apply { setImageResource(r.icon); setColorFilter(cText) },
+        val h = r.host
+        if (h != null) {
+            // Logo asli situs
+            val logo = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(4), dp(4), dp(4), dp(4))
+                setImageResource(R.drawable.ic_desktop); setColorFilter(0xFF888888.toInt())
+                loadIcon(h) { b -> clearColorFilter(); setImageBitmap(b) }
+            }
+            addView(FrameLayout(context).apply {
+                background = rect(Color.WHITE, 9, cLine)
+                addView(logo, FrameLayout.LayoutParams(-1, -1))
+            }, lp(dp(32), dp(32)).apply { rightMargin = dp(14) })
+        } else if (r.icon != 0) addView(ImageView(context).apply { setImageResource(r.icon); setColorFilter(cText) },
             lp(dp(22), dp(22)).apply { rightMargin = dp(16) })
         val col = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -769,13 +826,15 @@ class MainActivity : Activity() {
         val desk = cur.tag == true
         fun r(ic: Int, t: String, sub: String? = null, f: () -> Unit) = Row(ic, t, sub, null) { d?.dismiss(); f() }
         val items = listOf(
+            r(R.drawable.ic_lock, "Akun", "Daftar akun · buka cepat, login tersimpan") { accountSheet() },
+            r(R.drawable.ic_download, "Unduhan", "Lihat dan buka file yang diunduh") { showList("Unduhan", "downloads", R.drawable.ic_download) },
+            r(R.drawable.ic_image, "Layar penuh: ${if (fullUi) "aktif" else "mati"}", "Sembunyikan semua UI") { setFullscreen(!fullUi) },
             r(R.drawable.ic_add, "Tab baru") { newTab(null) },
             r(R.drawable.ic_star_border, "Tambah bookmark") {
                 val u = urlOf[cur] ?: ""
                 if (cur !in homeTabs && u.startsWith("http")) { push("bookmarks", cur.title ?: u, u); toast("Disimpan") } },
             r(R.drawable.ic_star, "Bookmark") { showList("Bookmark", "bookmarks", R.drawable.ic_star) },
             r(R.drawable.ic_history, "Riwayat") { showList("Riwayat", "history", R.drawable.ic_history) },
-            r(R.drawable.ic_download, "Unduhan") { showList("Unduhan", "downloads", R.drawable.ic_download) },
             r(R.drawable.ic_search, "Cari di halaman") { findSheet() },
             r(R.drawable.ic_add, "Tambah ke beranda Voxen", "Situs ini jadi ikon di halaman beranda") { addSiteFromCurrent() },
             r(R.drawable.ic_home, "Tambah ke layar utama", "Ikon situs muncul di layar HP") { addToHome() },
@@ -791,6 +850,100 @@ class MainActivity : Activity() {
         )
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; items.forEach { addView(rowView(it)) } }
         d = sheet(null, sv(list), h = 0.7f)
+    }
+
+    // ---------- akun: daftar akun untuk buka cepat ----------
+    private fun defaultAccounts() = listOf(
+        "Google / Gmail" to "https://mail.google.com",
+        "YouTube" to "https://www.youtube.com",
+        "WhatsApp Web" to "https://web.whatsapp.com",
+        "GitHub" to "https://github.com",
+        "Claude AI" to "https://claude.ai")
+
+    private fun loadAccounts(): MutableList<Pair<String, String>> {
+        val raw = prefs.getString("accounts", null) ?: return defaultAccounts().toMutableList()
+        val a = JSONArray(raw)
+        return (0 until a.length()).map { val o = a.getJSONObject(it); o.getString("n") to o.getString("u") }.toMutableList()
+    }
+
+    private fun saveAccounts(l: List<Pair<String, String>>) {
+        val a = JSONArray()
+        l.forEach { a.put(JSONObject().put("n", it.first).put("u", it.second)) }
+        prefs.edit().putString("accounts", a.toString()).apply()
+    }
+
+    /** Apakah ada sesi login tersimpan (cookie) untuk situs ini. */
+    private fun hasSession(u: String): Boolean = try {
+        !CookieManager.getInstance().getCookie(u).isNullOrEmpty()
+    } catch (e: Exception) { false }
+
+    /** Keluar dari satu situs: hapus cookie situs itu saja. */
+    private fun logoutHost(u: String) {
+        val cm = CookieManager.getInstance()
+        val host = Uri.parse(u).host ?: return
+        val bare = host.removePrefix("www.")
+        for (base in listOf("https://$host", "https://$bare", "https://www.$bare")) {
+            val c = cm.getCookie(base) ?: continue
+            c.split(";").forEach { kv ->
+                val n = kv.substringBefore('=').trim()
+                if (n.isNotEmpty()) {
+                    cm.setCookie(base, "$n=; Max-Age=0; Path=/")
+                    cm.setCookie(base, "$n=; Max-Age=0; Path=/; Domain=.$bare")
+                }
+            }
+        }
+        cm.flush()
+    }
+
+    private fun accountSheet() {
+        var d: Dialog? = null
+        val list = loadAccounts()
+        val rows = list.mapIndexed { i, a ->
+            val h = Uri.parse(a.second).host ?: a.second
+            Row(0, a.first, h + " · " + (if (hasSession(a.second)) "sesi aktif, otomatis masuk" else "belum masuk"),
+                { confirm("Hapus akun?", "${a.first} dihapus dari daftar dan sesi login $h dikeluarkan.", "Hapus") {
+                    logoutHost(a.second)
+                    val x = loadAccounts(); if (i in x.indices) { x.removeAt(i); saveAccounts(x) }
+                    d?.dismiss(); accountSheet() } },
+                { d?.dismiss(); if (cur in homeTabs) openUrl(a.second) else newTab(a.second) }).also { it.host = h }
+        }
+        val body: View = if (rows.isEmpty()) TextView(this).apply {
+            text = "Belum ada akun. Buka situs yang sudah Anda masuki, lalu ketuk Tambah."
+            setTextColor(cSub); gravity = Gravity.CENTER; setPadding(dp(20), dp(40), dp(20), dp(40)) }
+        else rowList(rows)
+        d = sheet("Akun", body, listOf(
+            act("Unduhan") { d?.dismiss(); showList("Unduhan", "downloads", R.drawable.ic_download) },
+            act("Tambah") { d?.dismiss(); accountEditor() },
+            act("Tutup") { d?.dismiss() }), 0.7f)
+    }
+
+    private fun accountEditor() {
+        var d: Dialog? = null
+        val u = fullUrl()
+        val pre = if (u.startsWith("http")) Uri.parse(u).let { it.scheme + "://" + it.host } else ""
+        val nameF = inp("Nama akun, mis. Gmail pribadi")
+        val urlF = inp("Alamat situs, mis. mail.google.com").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            if (pre.isNotEmpty()) setText(pre) }
+        if (pre.isNotEmpty()) nameF.setText((cur.title?.takeIf { it.isNotBlank() } ?: Uri.parse(pre).host ?: "").take(30))
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), dp(8))
+            addView(nameF, lp(-1, -2)); addView(urlF, lp(-1, -2).apply { topMargin = dp(8) })
+            addView(TextView(context).apply {
+                text = "Masuk sekali di situsnya, lalu login tersimpan otomatis dan bisa dibuka cepat dari daftar ini."
+                textSize = 12f; setTextColor(cSub); setPadding(dp(4), dp(8), 0, 0) }, lp(-1, -2))
+        }
+        d = sheet("Tambah akun", body, listOf(
+            act("Batal") { d?.dismiss(); accountSheet() },
+            act("Simpan") {
+                val nu = normUrl(urlF.text.toString())
+                if (nu == null) { toast("Alamat situs tidak valid"); return@act }
+                val p = Uri.parse(nu); val origin = p.scheme + "://" + p.host
+                val n = nameF.text.toString().trim().ifEmpty { p.host ?: origin }
+                val x = loadAccounts()
+                if (x.any { Uri.parse(it.second).host == p.host }) { toast("Akun situs ini sudah ada"); return@act }
+                x.add(n to origin); saveAccounts(x); d?.dismiss(); accountSheet()
+            }))
     }
 
     // ---------- pengaturan ----------
@@ -1361,6 +1514,7 @@ class MainActivity : Activity() {
             "Blokir iklan: " + (if (adblock) "aktif" else "mati"),
             "Mode hemat: " + (if (lite) "aktif" else "mati"),
             "Hapus otomatis: " + (if (autoClear) "aktif" else "mati"),
+            "Layar penuh: " + (if (fullUi) "aktif" else "mati"),
             "Remote debugging: " + (if (remoteDbg) "aktif" else "mati"),
             "Tab terbuka: ${tabs.size}",
             "Ekstensi aktif: ${loadExts().count { it.on }}"
