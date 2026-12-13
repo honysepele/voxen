@@ -30,15 +30,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
-private class Row(val icon: Int, val title: String, val sub: String?, val onClose: (() -> Unit)?, val onClick: () -> Unit)
+internal class Row(val icon: Int, val title: String, val sub: String?, val onClose: (() -> Unit)?, val onClick: () -> Unit)
 
 class MainActivity : Activity() {
-    private val tabs = mutableListOf<WebView>()
+    internal val tabs = mutableListOf<WebView>()
     private val homeTabs = mutableSetOf<WebView>()
     private val urlOf = mutableMapOf<WebView, String>()
     private val pending = mutableMapOf<WebView, String>()
-    private lateinit var cur: WebView
-    private lateinit var box: FrameLayout
+    internal lateinit var cur: WebView
+    internal lateinit var box: FrameLayout
     private lateinit var url: EditText
     private lateinit var bar: ProgressBar
     private lateinit var tabBtn: TextView
@@ -46,6 +46,8 @@ class MainActivity : Activity() {
     private lateinit var reload: ImageView
     private lateinit var homeView: View
     private lateinit var prefs: SharedPreferences
+    internal val accounts by lazy { AccountStore(this) }
+    internal var pendingFill: Pair<Long, Long>? = null   // id akun to waktu diminta
     private var loading = false
     private var wvVer = 0
     @Volatile private var lite = false
@@ -74,10 +76,10 @@ class MainActivity : Activity() {
         "onclickads.net", "popcash.net", "juicyads.com")
 
     // ---------- helpers ----------
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
-    private fun act(l: String, f: () -> Unit) = l to f
-    private fun lp(w: Int, h: Int, wt: Float = 0f) = LinearLayout.LayoutParams(w, h, wt)
+    internal fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    internal fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+    internal fun act(l: String, f: () -> Unit) = l to f
+    internal fun lp(w: Int, h: Int, wt: Float = 0f) = LinearLayout.LayoutParams(w, h, wt)
 
     private fun rect(fill: Int, r: Int, stroke: Int = 0, sw: Int = 1) = GradientDrawable().apply {
         setColor(fill); cornerRadius = dp(r).toFloat(); if (stroke != 0) setStroke(dp(sw), stroke)
@@ -124,10 +126,11 @@ class MainActivity : Activity() {
         initTheme()
         window.statusBarColor = cBg
         window.navigationBarColor = if (!night && Build.VERSION.SDK_INT < 26) Color.BLACK else cSurface
-        window.setBackgroundDrawable(ColorDrawable(cBg))
+        window.setBackgroundDrawable(Glass.Aurora(night))
         window.decorView.systemUiVisibility = lightBars()
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = Glass.Aurora(night) }
 
         lock = ImageView(this).apply { setImageResource(R.drawable.ic_search); setColorFilter(cSub) }
         url = EditText(this).apply {
@@ -142,12 +145,12 @@ class MainActivity : Activity() {
             if (loading) cur.stopLoading() else if (cur !in homeTabs) cur.reload() }
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rect(cSurface, 20, cLine); setPadding(dp(14), 0, dp(2), 0); elevation = dp(2).toFloat()
+            background = Glass.panel(context, night, 23); setPadding(dp(14), 0, dp(4), 0)
             addView(lock, lp(dp(16), dp(16))); addView(url, lp(0, -1, 1f)); addView(reload, lp(dp(38), dp(38)))
         }
         root.addView(FrameLayout(this).apply {
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            addView(pill, FrameLayout.LayoutParams(-1, dp(40)))
+            setPadding(dp(10), dp(8), dp(10), dp(6))
+            addView(pill, FrameLayout.LayoutParams(-1, dp(46)))
         }, lp(-1, -2))
 
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -157,8 +160,10 @@ class MainActivity : Activity() {
         root.addView(bar, lp(-1, dp(2)))
 
         box = FrameLayout(this)
-        root.addView(box, lp(-1, 0, 1f))
-        root.addView(View(this).apply { setBackgroundColor(cLine) }, lp(-1, dp(1)))
+        box.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(18).toFloat()) } }
+        box.clipToOutline = true
+        root.addView(box, lp(-1, 0, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
 
         tabBtn = TextView(this).apply {
             textSize = 11f; typeface = MED; setTextColor(cText); gravity = Gravity.CENTER
@@ -169,14 +174,14 @@ class MainActivity : Activity() {
             addView(tabBtn, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
         }
         root.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(cSurface)
+            orientation = LinearLayout.HORIZONTAL; background = Glass.panel(context, night, 28)
             addView(icon(R.drawable.ic_back, cText) { if (canBackNav()) back() }, lp(0, -1, 1f))
             addView(icon(R.drawable.ic_forward, cText) {
                 if (cur.canGoForward()) { homeTabs.remove(cur); homeView.visibility = View.GONE; cur.goForward() } }, lp(0, -1, 1f))
             addView(icon(R.drawable.ic_home, cText) { showHome() }, lp(0, -1, 1f))
             addView(tabWrap, lp(0, -1, 1f))
             addView(icon(R.drawable.ic_more, cText) { menu() }, lp(0, -1, 1f))
-        }, lp(-1, dp(48)))
+        }, lp(-1, dp(56)).apply { setMargins(dp(14), dp(6), dp(14), dp(8)) })
 
         homeView = buildHome()
         setContentView(root)
@@ -224,7 +229,8 @@ class MainActivity : Activity() {
         prefs.edit().putString("session", a.toString()).putInt("sel", tabs.indexOf(cur)).apply()
     }
 
-    override fun onPause() { super.onPause(); tabs.forEach { it.onPause() }; saveSession() }
+    override fun onPause() {
+        super.onPause(); tabs.forEach { it.onPause() }; saveSession(); CookieManager.getInstance().flush() }
     override fun onResume() { super.onResume(); cur.onResume() }
     override fun onDestroy() { tabs.forEach { it.destroy() }; super.onDestroy() }
 
@@ -243,7 +249,7 @@ class MainActivity : Activity() {
         homeTabs.add(cur); homeView.visibility = View.VISIBLE; url.clearFocus(); refreshChrome()
     }
 
-    private fun openUrl(u: String) {
+    internal fun openUrl(u: String) {
         homeTabs.remove(cur); pending.remove(cur); homeView.visibility = View.GONE
         urlOf[cur] = u; cur.loadUrl(u)
     }
@@ -259,7 +265,7 @@ class MainActivity : Activity() {
         openUrl(target); url.clearFocus()
     }
 
-    private fun fullUrl() = if (cur in homeTabs) "" else (urlOf[cur] ?: pending[cur] ?: "")
+    internal fun fullUrl() = if (cur in homeTabs) "" else (urlOf[cur] ?: pending[cur] ?: "")
 
     private fun refreshChrome() {
         val u = fullUrl()
@@ -319,6 +325,12 @@ class MainActivity : Activity() {
                 urlOf[v] = u; if (v === cur) { loading = false; refreshChrome() }
                 if (u.startsWith("http") && v !in homeTabs) { val t = v.title ?: u; io.execute { push("history", t, u) } }
                 if (v !in homeTabs) injectExtensions(v, u)
+                CookieManager.getInstance().flush()   // sesi login langsung ditulis ke penyimpanan
+                pendingFill?.let { (id, since) ->
+                    val a = accounts.all().find { it.id == id }
+                    if (a == null || System.currentTimeMillis() - since > 60000) pendingFill = null
+                    else if (v === cur) v.postDelayed({ if (pendingFill?.first == id && v in tabs) fillAccount(a, false, v) }, 800)
+                }
             }
             override fun doUpdateVisitedHistory(v: WebView, u: String, r: Boolean) {
                 urlOf[v] = u; if (v === cur) refreshChrome()
@@ -505,31 +517,32 @@ class MainActivity : Activity() {
         setOnClickListener { r.onClick() }
     }
 
-    private fun rowList(rows: List<Row>) = ListView(this).apply {
+    internal fun rowList(rows: List<Row>) = ListView(this).apply {
         divider = null
         adapter = object : ArrayAdapter<Row>(this@MainActivity, 0, rows) {
             override fun getView(p: Int, c: View?, g: ViewGroup): View = rowView(getItem(p)!!)
         }
     }
 
-    private fun sheet(title: String?, body: View, actions: List<Pair<String, () -> Unit>> = emptyList(), h: Float = 0f): Dialog {
+    internal fun sheet(title: String?, body: View, actions: List<Pair<String, () -> Unit>> = emptyList(), h: Float = 0f): Dialog {
         val d = Dialog(this); d.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val rr = dp(20).toFloat()
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(4))
-            background = GradientDrawable().apply { setColor(cSurface); setCornerRadii(floatArrayOf(rr, rr, rr, rr, 0f, 0f, 0f, 0f)) }
+            background = Glass.sheet(context, night)
         }
         col.addView(View(this).apply { background = rect(cLine, 2) },
             lp(dp(36), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(8) })
         if (title != null) col.addView(TextView(this).apply {
             text = title; textSize = 16f; typeface = MED; setTextColor(cText)
             setPadding(dp(20), dp(2), dp(20), dp(8)) })
-        col.addView(body, if (h > 0f) lp(-1, 0, 1f) else lp(-1, -2))
+        body.background = Glass.panel(this, night, 20); body.clipToOutline = true
+        col.addView(body, (if (h > 0f) lp(-1, 0, 1f) else lp(-1, -2)).apply { leftMargin = dp(12); rightMargin = dp(12) })
         if (actions.isNotEmpty()) col.addView(LinearLayout(this).apply {
-            gravity = Gravity.END
+            gravity = Gravity.END; setPadding(dp(8), dp(6), dp(8), dp(6))
             for ((l, f) in actions) addView(TextView(context).apply {
                 text = l; setTextColor(cAccent); textSize = 14f; typeface = MED
-                setPadding(dp(16), dp(12), dp(16), dp(12)); setOnClickListener { f() } })
+                setPadding(dp(14), dp(10), dp(14), dp(10)); background = Glass.panel(context, night, 20)
+                setOnClickListener { f() } }, lp(-2, -2).apply { leftMargin = dp(8) })
         })
         d.setContentView(col)
         d.window?.apply {
@@ -537,7 +550,15 @@ class MainActivity : Activity() {
             setLayout(-1, if (h > 0f) (resources.displayMetrics.heightPixels * h).toInt() else -2)
             setWindowAnimations(android.R.style.Animation_InputMethod)
         }
-        d.show(); return d
+        Glass.blur(d); d.show(); return d
+    }
+
+    internal fun emptyText(s: String) = TextView(this).apply {
+        text = s; setTextColor(cSub); gravity = Gravity.CENTER; setPadding(0, dp(40), 0, dp(40)) }
+
+    internal fun glassField(h: String, value: String) = EditText(this).apply {
+        hint = h; setText(value); setTextColor(cText); setHintTextColor(cSub); setSingleLine(); textSize = 15f
+        background = Glass.panel(context, night, 14); setPadding(dp(14), dp(12), dp(14), dp(12))
     }
 
     private fun showList(title: String, key: String, ic: Int) {
@@ -581,6 +602,7 @@ class MainActivity : Activity() {
                 val u = urlOf[cur] ?: ""
                 if (cur !in homeTabs && u.startsWith("http")) { push("bookmarks", cur.title ?: u, u); toast("Disimpan") } },
             r(R.drawable.ic_star, "Bookmark") { showList("Bookmark", "bookmarks", R.drawable.ic_star) },
+            r(R.drawable.ic_lock, "Akun", "Simpan akun, isi login, keluar") { accountsSheet() },
             r(R.drawable.ic_history, "Riwayat") { showList("Riwayat", "history", R.drawable.ic_history) },
             r(R.drawable.ic_download, "Unduhan") { showList("Unduhan", "downloads", R.drawable.ic_download) },
             r(R.drawable.ic_search, "Cari di halaman") { findSheet() },
@@ -632,10 +654,10 @@ class MainActivity : Activity() {
                 remoteDbg = !remoteDbg; prefs.edit().putBoolean("remoteDbg", remoteDbg).apply()
                 WebView.setWebContentsDebuggingEnabled(remoteDbg) },
             r(R.drawable.ic_info, "Info mesin web", "Chrome $wvVer") { webviewDialog() },
-            r(R.drawable.ic_delete, "Hapus data penjelajahan", "Cache, cookie, dan riwayat") {
-                cur.clearCache(true); WebStorage.getInstance().deleteAllData()
-                CookieManager.getInstance().removeAllCookies(null)
-                prefs.edit().remove("history").apply(); toast("Data dihapus") },
+            r(R.drawable.ic_delete, "Hapus data penjelajahan", "Cache dan riwayat. Akun tetap masuk") {
+                // Cookie & penyimpanan situs sengaja dipertahankan; logout hanya lewat Akun > Keluar
+                cur.clearCache(true); tabs.forEach { it.clearHistory(); it.clearFormData() }
+                prefs.edit().remove("history").apply(); toast("Riwayat dihapus, akun tetap masuk") },
             r(0, "Perangkat", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})", false) { }
         )
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; items.forEach { addView(rowView(it)) } }
@@ -862,7 +884,7 @@ class MainActivity : Activity() {
 
     // ---------- beranda native ----------
     private fun buildHome(): View {
-        val sv = ScrollView(this).apply { setBackgroundColor(cBg); isFillViewport = true }
+        val sv = ScrollView(this).apply { background = Glass.Aurora(night); isFillViewport = true }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(16)) }
         val banner = FrameLayout(this).apply {
             outlineProvider = object : ViewOutlineProvider() {
@@ -905,7 +927,7 @@ class MainActivity : Activity() {
                     setPadding(0, dp(10), 0, dp(6)); ripple(this, false); setOnClickListener { openUrl(u) }
                 }
                 val circle = FrameLayout(this).apply {
-                    background = GradientDrawable().apply { setShape(GradientDrawable.OVAL); setColor(cSurface); setStroke(dp(1), cLine) }
+                    background = Glass.panel(context, night, 17)
                 }
                 val letter = TextView(this).apply {
                     text = n.substring(0, 1); textSize = 18f; typeface = MED
@@ -917,7 +939,7 @@ class MainActivity : Activity() {
                 }
                 circle.addView(letter, FrameLayout.LayoutParams(-1, -1))
                 circle.addView(img, FrameLayout.LayoutParams(-1, -1))
-                item.addView(circle, lp(dp(46), dp(46)))
+                item.addView(circle, lp(dp(54), dp(54)))
                 item.addView(TextView(this).apply { text = n; textSize = 11f; setTextColor(cSub); gravity = Gravity.CENTER
                     maxLines = 1; setPadding(0, dp(6), 0, 0) }, lp(-2, -2))
                 // Logo situs (favicon) menggantikan huruf bila berhasil diambil
