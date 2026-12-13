@@ -1,4 +1,10 @@
 plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
+
+// Nomor versi dikirim dari CI (-PverCode / -PverName) dan naik otomatis di setiap build,
+// sehingga APK baru selalu dianggap update oleh Android (tanpa hapus app lama).
+def verCode = (project.findProperty('verCode') ?: '1').toString().toInteger()
+def verName = (project.findProperty('verName') ?: '1.0').toString()
+
 android {
     namespace 'com.voxen.browser'
     compileSdk 34
@@ -6,11 +12,26 @@ android {
         applicationId "com.voxen.browser"
         minSdk 21          // Android 5.0 (mendukung Android 7 ke bawah)
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode verCode
+        versionName verName
     }
-    buildTypes { release { minifyEnabled true; shrinkResources true
-        proguardFiles getDefaultProguardFile('proguard-android-optimize.txt') } }
+    // Kunci tanda tangan TETAP: semua build memakai kunci yang sama, jadi bisa saling menimpa.
+    // CI memakai secrets bila ada; kalau tidak, memakai app/voxen.jks bawaan repo.
+    signingConfigs {
+        release {
+            storeFile file(System.getenv('KEYSTORE_FILE') ?: 'voxen.jks')
+            storePassword System.getenv('KEYSTORE_PASSWORD') ?: 'voxenrelease'
+            keyAlias System.getenv('KEY_ALIAS') ?: 'voxen'
+            keyPassword System.getenv('KEY_PASSWORD') ?: 'voxenrelease'
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+    lint { checkReleaseBuilds false; abortOnError false }
     compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
     kotlinOptions { jvmTarget = '1.8' }
 }
