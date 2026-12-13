@@ -6,8 +6,8 @@ android {
         applicationId "com.voxen.browser"
         minSdk 21          // Android 5.0 (mendukung Android 7 ke bawah)
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.1"
     }
     buildTypes { release { minifyEnabled true; shrinkResources true
         proguardFiles getDefaultProguardFile('proguard-android-optimize.txt') } }
