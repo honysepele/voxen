@@ -1,9 +1,18 @@
 plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
 
-// Nomor versi dikirim dari CI (-PverCode / -PverName) dan naik otomatis di setiap build,
-// sehingga APK baru selalu dianggap update oleh Android (tanpa hapus app lama).
-def verCode = (project.findProperty('verCode') ?: '1').toString().toInteger()
-def verName = (project.findProperty('verName') ?: '1.0').toString()
+// Nomor versi naik otomatis di setiap build CI (GITHUB_RUN_NUMBER), jadi APK baru
+// selalu dianggap update oleh Android (tanpa hapus app lama).
+// Bisa juga diatur manual: -PverCode=123 -PverName=1.0.123
+def runNo = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+def verCode = (project.findProperty('verCode') ?: runNo).toString().toInteger()
+def verName = (project.findProperty('verName') ?: "1.0.${runNo}").toString()
+
+// Kunci tanda tangan TETAP: di-decode otomatis dari app/voxen.jks.b64 bila belum ada,
+// sehingga workflow lama (gradle assembleDebug) tidak perlu diubah.
+def ksFile = file('voxen.jks')
+if (!ksFile.exists() && file('voxen.jks.b64').exists()) {
+    ksFile.bytes = java.util.Base64.decoder.decode(file('voxen.jks.b64').text.trim())
+}
 
 android {
     namespace 'com.voxen.browser'
@@ -15,8 +24,8 @@ android {
         versionCode verCode
         versionName verName
     }
-    // Kunci tanda tangan TETAP: semua build memakai kunci yang sama, jadi bisa saling menimpa.
-    // CI memakai secrets bila ada; kalau tidak, memakai app/voxen.jks bawaan repo.
+    // Semua build (debug maupun release) memakai kunci yang sama, jadi bisa saling menimpa.
+    // Bila ada secrets di CI (KEYSTORE_FILE dll), itu yang dipakai.
     signingConfigs {
         release {
             storeFile file(System.getenv('KEYSTORE_FILE') ?: 'voxen.jks')
@@ -26,6 +35,9 @@ android {
         }
     }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.release
+        }
         release {
             minifyEnabled false
             signingConfig signingConfigs.release
