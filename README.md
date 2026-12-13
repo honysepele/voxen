@@ -9,6 +9,12 @@ Voxen adalah aplikasi Android open‑source yang memudahkan pengguna mengelola d
 - **Normalisasi** volume untuk meningkatkan kualitas.
 - **Antarmuka sederhana** berbasis Material Design.
 
+## Akun & sesi login
+- **Menu > Akun**: simpan akun apa saja (nama, alamat, username, password). Password dienkripsi Android Keystore (Android 6+).
+- **Hapus data penjelajahan** hanya menghapus cache dan riwayat; sesi login tetap ada.
+- Aplikasi mengakhiri sesi hanya lewat **Akun > Keluar**. Server situs tetap bisa mengakhiri sesi sendiri, dan "Hapus data aplikasi"/uninstall menghapus semuanya.
+- Satu situs menyimpan satu sesi aktif; untuk ganti akun, pilih **Keluar** dulu.
+
 ## Struktur Proyek
 ```
 Voxen/
