@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private val urlOf = mutableMapOf<WebView, String>()
     private val pending = mutableMapOf<WebView, String>()
     private val thumbs = mutableMapOf<WebView, Bitmap>()
+    private val trOrig = mutableMapOf<WebView, String>()
     private lateinit var cur: WebView
     private lateinit var box: FrameLayout
     private lateinit var url: EditText
@@ -60,6 +61,7 @@ class MainActivity : Activity() {
     private var loading = false
     private var wvVer = 0
     private var fullUi = false
+    private var trLang = "id"
     @Volatile private var lite = false
     @Volatile private var adblock = true
     @Volatile private var jsOn = true
@@ -163,6 +165,18 @@ class MainActivity : Activity() {
         if (hasFocus && customView == null) applySystemUi()
     }
 
+    /** Tambah menu "Terjemahkan" di menu seleksi teks pada halaman web. */
+    override fun onActionModeStarted(mode: ActionMode?) {
+        super.onActionModeStarted(mode)
+        try {
+            val m = mode?.menu ?: return
+            if (m.findItem(0x7001) == null) {
+                m.add(0, 0x7001, 0, "Terjemahkan").setOnMenuItemClickListener {
+                    translateSelection { mode.finish() }; true }
+            }
+        } catch (e: Exception) { }
+    }
+
     // ---------- lifecycle ----------
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -174,6 +188,7 @@ class MainActivity : Activity() {
         autoClear = prefs.getBoolean("autoClear", false)
         textPct = prefs.getInt("textPct", 100)
         remoteDbg = prefs.getBoolean("remoteDbg", false)
+        trLang = prefs.getString("trLang", "id") ?: "id"
         WebView.setWebContentsDebuggingEnabled(remoteDbg)
         // Login akun tersimpan: cookie diterima dan disimpan permanen, jadi akun otomatis masuk
         CookieManager.getInstance().setAcceptCookie(true)
@@ -388,7 +403,8 @@ class MainActivity : Activity() {
 
     private fun closeTab(i: Int) {
         val w = tabs.removeAt(i)
-        homeTabs.remove(w); urlOf.remove(w); pending.remove(w); thumbs.remove(w); box.removeView(w); w.destroy()
+        homeTabs.remove(w); urlOf.remove(w); pending.remove(w); thumbs.remove(w); trOrig.remove(w)
+        box.removeView(w); w.destroy()
         if (tabs.isEmpty()) newTab(null)
         else if (w === cur) show(tabs[minOf(i, tabs.size - 1)])
         else refreshChrome()
@@ -828,6 +844,7 @@ class MainActivity : Activity() {
         val items = listOf(
             r(R.drawable.ic_lock, "Akun", "Daftar akun · buka cepat, login tersimpan") { accountSheet() },
             r(R.drawable.ic_download, "Unduhan", "Lihat dan buka file yang diunduh") { showList("Unduhan", "downloads", R.drawable.ic_download) },
+            r(R.drawable.ic_forward, "Terjemahkan", "Halaman, teks terpilih, atau ketik · ke ${langName(trLang)}") { translateSheet() },
             r(R.drawable.ic_image, "Layar penuh: ${if (fullUi) "aktif" else "mati"}", "Sembunyikan semua UI") { setFullscreen(!fullUi) },
             r(R.drawable.ic_add, "Tab baru") { newTab(null) },
             r(R.drawable.ic_star_border, "Tambah bookmark") {
@@ -850,6 +867,160 @@ class MainActivity : Activity() {
         )
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; items.forEach { addView(rowView(it)) } }
         d = sheet(null, sv(list), h = 0.7f)
+    }
+
+    // ---------- terjemah ----------
+    private val trLangs = listOf("id" to "Indonesia", "en" to "Inggris", "ms" to "Melayu", "ja" to "Jepang",
+        "ko" to "Korea", "zh-CN" to "Mandarin", "ar" to "Arab", "hi" to "Hindi", "es" to "Spanyol",
+        "fr" to "Prancis", "de" to "Jerman", "pt" to "Portugis", "ru" to "Rusia", "nl" to "Belanda",
+        "it" to "Italia", "tr" to "Turki", "th" to "Thai", "vi" to "Vietnam")
+
+    private fun langName(c: String) = trLangs.firstOrNull { it.first == c }?.second ?: c
+
+    /** Alamat versi terjemahan sebuah halaman (layanan Google Translate, halaman tetap utuh). */
+    private fun gtUrl(u: String, tl: String): String? {
+        val p = Uri.parse(u); val host = p.host ?: return null
+        if (host.endsWith(".translate.goog")) return null
+        val h = host.replace("-", "--").replace(".", "-") + ".translate.goog"
+        val q = p.encodedQuery
+        val tr = "_x_tr_sl=auto&_x_tr_tl=$tl&_x_tr_hl=$tl&_x_tr_pto=wapp"
+        return "https://$h" + (p.encodedPath ?: "/") + "?" + (if (q.isNullOrEmpty()) "" else "$q&") + tr
+    }
+
+    /** Kembalikan alamat asli dari alamat terjemahan. */
+    private fun gtOriginal(u: String): String? {
+        val p = Uri.parse(u); val host = p.host ?: return null
+        if (!host.endsWith(".translate.goog")) return null
+        val orig = host.removeSuffix(".translate.goog").replace("--", "\u0000").replace("-", ".").replace("\u0000", "-")
+        val q = (p.encodedQuery ?: "").split("&").filter { it.isNotEmpty() && !it.startsWith("_x_tr_") }.joinToString("&")
+        return "https://$orig" + (p.encodedPath ?: "/") + (if (q.isEmpty()) "" else "?$q")
+    }
+
+    private fun translatePage() {
+        val u = fullUrl()
+        if (cur in homeTabs || !u.startsWith("https")) { toast("Buka situs https dulu"); return }
+        val g = gtUrl(u, trLang)
+        if (g == null) { toast("Halaman ini sudah diterjemahkan"); return }
+        trOrig[cur] = u
+        toast("Menerjemahkan ke ${langName(trLang)}...")
+        openUrl(g)
+    }
+
+    private fun showOriginal() {
+        val o = trOrig[cur] ?: gtOriginal(fullUrl())
+        if (o == null) { toast("Halaman asli tidak ditemukan"); return }
+        openUrl(o)
+    }
+
+    /** Terjemahkan teks (dipecah per bagian agar teks panjang tetap bisa). Hasil: (bahasa asal, terjemahan). */
+    private fun translateText(text: String, tl: String): Pair<String, String>? {
+        val chunks = mutableListOf<String>()
+        var buf = StringBuilder()
+        for (para in text.split("\n")) {
+            if (para.length > 1500) {
+                if (buf.isNotEmpty()) { chunks.add(buf.toString()); buf = StringBuilder() }
+                para.chunked(1500).forEach { chunks.add(it) }
+                continue
+            }
+            if (buf.isNotEmpty() && buf.length + para.length + 1 > 1500) { chunks.add(buf.toString()); buf = StringBuilder() }
+            if (buf.isNotEmpty()) buf.append('\n')
+            buf.append(para)
+        }
+        if (buf.isNotEmpty()) chunks.add(buf.toString())
+        var lang = ""
+        val out = StringBuilder()
+        for ((idx, c) in chunks.withIndex()) {
+            val t = fetchText("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" +
+                Uri.encode(tl) + "&dt=t&q=" + Uri.encode(c)) ?: return null
+            try {
+                val a = JSONArray(t); val segs = a.getJSONArray(0)
+                for (i in 0 until segs.length()) {
+                    if (segs.isNull(i)) continue
+                    val sg = segs.getJSONArray(i)
+                    if (!sg.isNull(0)) out.append(sg.getString(0))
+                }
+                if (lang.isEmpty() && !a.isNull(2)) lang = a.getString(2)
+            } catch (e: Exception) { return null }
+            if (idx < chunks.size - 1) out.append('\n')
+        }
+        return lang to out.toString().trim()
+    }
+
+    private fun translateSheet() {
+        var d: Dialog? = null
+        val onTr = cur !in homeTabs && (Uri.parse(fullUrl()).host?.endsWith(".translate.goog") == true)
+        val rows = mutableListOf<Row>()
+        rows.add(Row(R.drawable.ic_forward, "Terjemahkan halaman ini", "Ke ${langName(trLang)}, tampilan halaman tetap utuh", null) {
+            d?.dismiss(); translatePage() })
+        if (onTr) rows.add(Row(R.drawable.ic_back, "Tampilkan halaman asli", "Kembali ke bahasa asli", null) {
+            d?.dismiss(); showOriginal() })
+        rows.add(Row(R.drawable.ic_search, "Terjemahkan teks terpilih", "Tahan & pilih teks di halaman, lalu pilih Terjemahkan", null) {
+            d?.dismiss(); translateSelection(null) })
+        rows.add(Row(R.drawable.ic_code, "Terjemahkan teks", "Ketik atau tempel teks", null) {
+            d?.dismiss(); textTranslateSheet("") })
+        rows.add(Row(R.drawable.ic_contrast, "Bahasa tujuan: ${langName(trLang)}", "Ketuk untuk mengganti", null) {
+            d?.dismiss(); langSheet { translateSheet() } })
+        d = sheet("Terjemahkan", rowList(rows), listOf(act("Tutup") { d?.dismiss() }))
+    }
+
+    private fun langSheet(after: () -> Unit) {
+        var d: Dialog? = null
+        val rows = trLangs.map { (c, n) ->
+            Row(0, (if (c == trLang) "✓ " else "") + n, c, null) {
+                trLang = c; prefs.edit().putString("trLang", c).apply(); d?.dismiss(); after() }
+        }
+        d = sheet("Bahasa tujuan", rowList(rows), listOf(act("Tutup") { d?.dismiss() }), 0.7f)
+    }
+
+    /** Ambil teks terpilih di halaman lalu terjemahkan. */
+    private fun translateSelection(onDone: (() -> Unit)?) {
+        if (cur in homeTabs) { toast("Buka situs dulu"); return }
+        cur.evaluateJavascript("(function(){try{return window.getSelection().toString()}catch(e){return ''}})()") { raw ->
+            onDone?.invoke()
+            val t = decodeJs(raw).trim()
+            if (t.isEmpty()) toast("Pilih (tahan) teks di halaman dulu") else textTranslateSheet(t)
+        }
+    }
+
+    private fun textTranslateSheet(initial: String) {
+        var d: Dialog? = null
+        val input = inp("Teks yang diterjemahkan", 3)
+        input.setText(initial)
+        val result = TextView(this).apply {
+            setTextColor(cText); textSize = 15f; setTextIsSelectable(true); setPadding(dp(4), dp(4), dp(4), dp(4)) }
+        val info = TextView(this).apply { textSize = 12f; setTextColor(cSub); setPadding(dp(4), dp(10), dp(4), dp(4)) }
+        fun run() {
+            val t = input.text.toString().trim()
+            if (t.isEmpty()) { toast("Isi teks dulu"); return }
+            val tl = trLang
+            info.text = "Menerjemahkan..."; result.text = ""
+            iconIo.execute {
+                val r = translateText(t, tl)
+                runOnUiThread {
+                    if (r == null) info.text = "Gagal menerjemahkan. Cek internet."
+                    else {
+                        info.text = (if (r.first.isEmpty()) "Otomatis" else langName(r.first)) + " → " + langName(tl)
+                        result.text = r.second
+                    }
+                }
+            }
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), dp(4))
+            addView(input, lp(-1, -2)); addView(info, lp(-1, -2)); addView(sv(result), lp(-1, 0, 1f))
+        }
+        d = sheet("Terjemahkan teks", body, listOf(
+            act("Terjemahkan") { run() },
+            act("Bahasa") { langSheet { d?.dismiss(); textTranslateSheet(input.text.toString()) } },
+            act("Salin") {
+                val t = result.text.toString()
+                if (t.isNotEmpty()) {
+                    (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("terjemahan", t))
+                    toast("Disalin")
+                } },
+            act("Tutup") { d?.dismiss() }), 0.8f)
+        if (initial.isNotEmpty()) run()
     }
 
     // ---------- akun: daftar akun untuk buka cepat ----------
@@ -1515,6 +1686,7 @@ class MainActivity : Activity() {
             "Mode hemat: " + (if (lite) "aktif" else "mati"),
             "Hapus otomatis: " + (if (autoClear) "aktif" else "mati"),
             "Layar penuh: " + (if (fullUi) "aktif" else "mati"),
+            "Bahasa terjemah: " + langName(trLang),
             "Remote debugging: " + (if (remoteDbg) "aktif" else "mati"),
             "Tab terbuka: ${tabs.size}",
             "Ekstensi aktif: ${loadExts().count { it.on }}"
