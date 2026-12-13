@@ -1,13 +1,14 @@
-# Voxen Android
+# Voxen Browser
 
-Voxen adalah aplikasi Android open‑source yang memudahkan pengguna mengelola dan memanipulasi berkas audio (WAV, MP3, OGG, FLAC) di perangkat Android. Aplikasi ini menyediakan fitur import, export, konversi format, dan pengeditan dasar seperti normalisasi volume.
+Voxen adalah browser Android ringan berbasis WebView, ditulis dengan Kotlin tanpa AndroidX.
 
 ## Fitur
-- **Import** berkas audio dari penyimpanan lokal.
-- **Export** berkas audio ke format WAV, MP3, OGG, atau FLAC.
-- **Konversi** antar format audio.
-- **Normalisasi** volume untuk meningkatkan kualitas.
-- **Antarmuka sederhana** berbasis Material Design.
+- Multi-tab, bookmark, riwayat, dan unduhan.
+- Blokir iklan, mode hemat (tanpa gambar), situs desktop, ukuran teks, dan JavaScript bisa diatur.
+- Cari di halaman, bagikan halaman, dan tambah situs ke layar utama.
+- Ekstensi: CSS dan JavaScript buatan sendiri per situs.
+- DevTools: konsol, HTML halaman, info, menjalankan JavaScript, dan remote debugging.
+- Tema otomatis, terang, atau gelap dengan tampilan bergaya kaca.
 
 ## Akun & sesi login
 - **Menu > Akun**: simpan akun apa saja (nama, alamat, username, password). Password dienkripsi Android Keystore (Android 6+).
@@ -18,31 +19,29 @@ Voxen adalah aplikasi Android open‑source yang memudahkan pengguna mengelola d
 ## Struktur Proyek
 ```
 Voxen/
+├── .github/workflows/build.yml
 ├── app/
 │   ├── src/main/
-│   │   ├── java/com/voxen/browser/   # kode Java
+│   │   ├── java/com/voxen/browser/   # kode Kotlin
 │   │   ├── res/                       # sumber daya
 │   │   └── AndroidManifest.xml
 │   └── build.gradle
-├── gradle.properties
 ├── build.gradle
+├── gradle.properties
 ├── settings.gradle
 └── README.md
 ```
 
 ## Persyaratan
-- Android SDK 34 (compileSdk 34)
-- Gradle 8.9
-- Kotlin 1.9.24
-- Gradle wrapper (jika tidak ada, jalankan `./gradlew wrapper --gradle-version 8.9`).
+- Android 5.0 ke atas (minSdk 21)
+- Untuk build: JDK 17, Android SDK 34, Gradle 8.2 (repo belum menyertakan Gradle wrapper)
+- Android Gradle Plugin 8.1.4 dan Kotlin 1.9.10
 
-## Cara Bangun & Jalankan
-1. Clone repo.
-2. Jalankan di Android Studio atau perintah Gradle:
-   ```sh
-   ./gradlew assembleDebug --no-daemon
-   ```
-3. Install APK pada perangkat Android.
+## Cara Bangun
+```sh
+gradle assembleDebug --no-daemon
+```
+APK ada di `app/build/outputs/apk/debug/`. Bisa juga lewat **Actions > Build APK > Run workflow**, lalu unduh `Voxen-APK`.
 
 ## Kontribusi
 Silakan kirim Pull Request untuk menambah fitur, memperbaiki bug, atau meningkatkan dokumentasi.
