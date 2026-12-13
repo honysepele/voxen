@@ -68,14 +68,21 @@ class MainActivity : Activity() {
     private val iconCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
     private val MED: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private var night = false
-    private var cBg = 0; private var cSurface = 0; private var cText = 0
-    private var cSub = 0; private var cAccent = 0; private var cLine = 0
+    // Warna hanya hitam / putih polos (transparansi untuk efek kaca, tanpa gradasi)
+    private var cBg = 0; private var cGlass = 0; private var cText = 0
+    private var cSub = 0; private var cAccent = 0; private var cLine = 0; private var cField = 0
     private var fileCb: ValueCallback<Array<Uri>>? = null
     private var pendingDl: (() -> Unit)? = null
     private var customView: View? = null
     private var customCb: WebChromeClient.CustomViewCallback? = null
 
     private val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+    /** User-Agent ala Chrome biasa (tanpa penanda "wv") agar login akun (mis. Google) tidak ditolak di WebView. */
+    private val baseUa: String by lazy {
+        WebSettings.getDefaultUserAgent(this).replace("; wv", "").replace(Regex("Version/\\d+(\\.\\d+)? "), "")
+    }
+
     private val adHosts = arrayOf("doubleclick.net", "googlesyndication.com", "googleadservices.com",
         "adservice.google.com", "adnxs.com", "taboola.com", "outbrain.com", "popads.net", "propellerads.com",
         "adsterra.com", "exoclick.com", "mgid.com", "criteo.com", "pubmatic.com", "rubiconproject.com",
@@ -88,7 +95,7 @@ class MainActivity : Activity() {
     private fun act(l: String, f: () -> Unit) = l to f
     private fun lp(w: Int, h: Int, wt: Float = 0f) = LinearLayout.LayoutParams(w, h, wt)
 
-    /** Bentuk polos: warna solid, tanpa gradasi dan tanpa bayangan. */
+    /** Bentuk polos: warna solid / transparan, tanpa gradasi dan tanpa bayangan. */
     private fun rect(fill: Int, r: Int, stroke: Int = 0, sw: Int = 1) = GradientDrawable().apply {
         setColor(fill); cornerRadius = dp(r).toFloat(); if (stroke != 0) setStroke(dp(sw), stroke)
     }
@@ -104,25 +111,32 @@ class MainActivity : Activity() {
         ripple(this); setOnClickListener { f() }
     }
 
+    /** ScrollView tanpa indikator scrollbar. */
+    private fun sv(child: View, fill: Boolean = false) = ScrollView(this).apply {
+        isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+        isFillViewport = fill; addView(child)
+    }
+
     private fun inp(h: String, lines: Int = 1, fixed: Boolean = false) = EditText(this).apply {
-        hint = h; setTextColor(cText); setHintTextColor(cSub); background = rect(cBg, 12, cLine)
-        setPadding(dp(12), dp(10), dp(12), dp(10)); textSize = 14f
+        hint = h; setTextColor(cText); setHintTextColor(cSub); background = rect(cField, 14)
+        setPadding(dp(14), dp(11), dp(14), dp(11)); textSize = 14f
+        isVerticalScrollBarEnabled = false
         if (fixed) typeface = Typeface.MONOSPACE
         minLines = lines
         if (lines == 1) setSingleLine() else gravity = Gravity.TOP
     }
 
-    /** Tema hitam / putih polos. */
+    /** Tema kaca iOS, hanya hitam / putih polos. */
     private fun initTheme() {
         val mode = prefs.getInt("theme", 0)
         night = if (mode == 0) (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         else mode == 2
         if (night) {
-            cBg = 0xFF000000.toInt(); cSurface = 0xFF000000.toInt(); cText = 0xFFFFFFFF.toInt()
-            cSub = 0xFF9A9A9A.toInt(); cAccent = 0xFFFFFFFF.toInt(); cLine = 0xFF2B2B2B.toInt()
+            cBg = 0xFF000000.toInt(); cGlass = 0xE6000000.toInt(); cText = 0xFFFFFFFF.toInt()
+            cSub = 0xFF9A9A9A.toInt(); cAccent = 0xFFFFFFFF.toInt(); cLine = 0x38FFFFFF; cField = 0x1FFFFFFF
         } else {
-            cBg = 0xFFFFFFFF.toInt(); cSurface = 0xFFFFFFFF.toInt(); cText = 0xFF000000.toInt()
-            cSub = 0xFF6B6B6B.toInt(); cAccent = 0xFF000000.toInt(); cLine = 0xFFD6D6D6.toInt()
+            cBg = 0xFFFFFFFF.toInt(); cGlass = 0xE6FFFFFF.toInt(); cText = 0xFF000000.toInt()
+            cSub = 0xFF6B6B6B.toInt(); cAccent = 0xFF000000.toInt(); cLine = 0x24000000; cField = 0x0F000000
         }
     }
 
@@ -141,9 +155,11 @@ class MainActivity : Activity() {
         textPct = prefs.getInt("textPct", 100)
         remoteDbg = prefs.getBoolean("remoteDbg", false)
         WebView.setWebContentsDebuggingEnabled(remoteDbg)
+        // Login akun tersimpan: cookie diterima dan disimpan permanen, jadi akun otomatis masuk
+        CookieManager.getInstance().setAcceptCookie(true)
         initTheme()
         window.statusBarColor = cBg
-        window.navigationBarColor = if (!night && Build.VERSION.SDK_INT < 26) Color.BLACK else cSurface
+        window.navigationBarColor = cBg
         window.setBackgroundDrawable(ColorDrawable(cBg))
         window.decorView.systemUiVisibility = lightBars()
 
@@ -162,12 +178,12 @@ class MainActivity : Activity() {
             if (loading) cur.stopLoading() else if (cur !in homeTabs) cur.reload() }
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rect(cSurface, 20, cText, 1); setPadding(dp(14), 0, dp(2), 0)
-            addView(lock, lp(dp(16), dp(16))); addView(url, lp(0, -1, 1f)); addView(reload, lp(dp(38), dp(38)))
+            background = rect(cField, 22); setPadding(dp(14), 0, dp(2), 0)
+            addView(lock, lp(dp(16), dp(16))); addView(url, lp(0, -1, 1f)); addView(reload, lp(dp(40), dp(40)))
         }
         root.addView(FrameLayout(this).apply {
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            addView(pill, FrameLayout.LayoutParams(-1, dp(40)))
+            setPadding(dp(12), dp(8), dp(12), dp(6))
+            addView(pill, FrameLayout.LayoutParams(-1, dp(44)))
         }, lp(-1, -2))
 
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -178,7 +194,6 @@ class MainActivity : Activity() {
 
         box = FrameLayout(this)
         root.addView(box, lp(-1, 0, 1f))
-        root.addView(View(this).apply { setBackgroundColor(cLine) }, lp(-1, dp(1)))
 
         tabBtn = TextView(this).apply {
             textSize = 11f; typeface = MED; setTextColor(cText); gravity = Gravity.CENTER
@@ -188,15 +203,20 @@ class MainActivity : Activity() {
             ripple(this); setOnClickListener { tabsDialog() }
             addView(tabBtn, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
         }
-        root.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(cSurface)
+        // Bilah bawah: kapsul kaca melayang ala iOS
+        val capsule = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; background = rect(cGlass, 30, cLine)
             addView(icon(R.drawable.ic_back, cText) { if (canBackNav()) back() }, lp(0, -1, 1f))
             addView(icon(R.drawable.ic_forward, cText) {
                 if (cur.canGoForward()) { homeTabs.remove(cur); homeView.visibility = View.GONE; cur.goForward() } }, lp(0, -1, 1f))
             addView(icon(R.drawable.ic_home, cText) { showHome() }, lp(0, -1, 1f))
             addView(tabWrap, lp(0, -1, 1f))
             addView(icon(R.drawable.ic_more, cText) { menu() }, lp(0, -1, 1f))
-        }, lp(-1, dp(48)))
+        }
+        root.addView(FrameLayout(this).apply {
+            setPadding(dp(14), dp(6), dp(14), dp(8))
+            addView(capsule, FrameLayout.LayoutParams(-1, dp(54)))
+        }, lp(-1, -2))
 
         homeView = buildHome()
         setContentView(root)
@@ -216,6 +236,8 @@ class MainActivity : Activity() {
         if (wvVer in 1..99 && prefs.getInt("wvwarn", 0) != wvVer) {
             prefs.edit().putInt("wvwarn", wvVer).apply(); window.decorView.post { webviewDialog() }
         }
+        // Ekstensi yang dipasang dari sumbernya diperiksa & diperbarui otomatis
+        window.decorView.postDelayed({ autoUpdateExts() }, 3000)
     }
 
     private fun webviewDialog() {
@@ -244,11 +266,15 @@ class MainActivity : Activity() {
         prefs.edit().putString("session", a.toString()).putInt("sel", tabs.indexOf(cur)).apply()
     }
 
-    override fun onPause() { super.onPause(); snap(cur); tabs.forEach { it.onPause() }; saveSession() }
+    override fun onPause() {
+        super.onPause(); snap(cur); tabs.forEach { it.onPause() }; saveSession()
+        CookieManager.getInstance().flush()   // simpan login akun ke penyimpanan
+    }
     override fun onResume() { super.onResume(); cur.onResume() }
     override fun onDestroy() {
-        // Hapus otomatis: data penjelajahan dibersihkan saat browser ditutup
+        // Hapus otomatis: cache dan riwayat dibersihkan saat browser ditutup (login akun TETAP tersimpan)
         if (autoClear && isFinishing) { clearBrowsingData(); prefs.edit().remove("session").apply() }
+        CookieManager.getInstance().flush()
         tabs.forEach { it.destroy() }; super.onDestroy()
     }
 
@@ -345,6 +371,7 @@ class MainActivity : Activity() {
             mediaPlaybackRequiresUserGesture = false; allowFileAccess = false
             blockNetworkImage = lite
             textZoom = textPct
+            userAgentString = baseUa
         }
         wv.overScrollMode = View.OVER_SCROLL_NEVER
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
@@ -357,6 +384,7 @@ class MainActivity : Activity() {
                 if (u.startsWith("http") && v !in homeTabs) { val t = v.title ?: u; io.execute { push("history", t, u) } }
                 if (v !in homeTabs) injectExtensions(v, u)
                 if (v === cur) v.postDelayed({ snap(v) }, 600)
+                CookieManager.getInstance().flush()
             }
             override fun doUpdateVisitedHistory(v: WebView, u: String, r: Boolean) {
                 urlOf[v] = u; if (v === cur) refreshChrome()
@@ -466,12 +494,17 @@ class MainActivity : Activity() {
         prefs.edit().putString(key, a.toString()).apply()
     }
 
+    /** Hapus cache + riwayat. Login akun (cookie & data situs) TIDAK ikut dihapus. */
     private fun clearBrowsingData() {
         tabs.forEach { it.clearCache(true) }
+        prefs.edit().remove("history").apply()
+    }
+
+    /** Keluar dari semua akun: hapus cookie dan data situs. */
+    private fun clearLogins() {
         WebStorage.getInstance().deleteAllData()
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()
-        prefs.edit().remove("history").apply()
     }
 
     // ---------- icons (logo asli situs / favicon) ----------
@@ -546,17 +579,17 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- UI: sheets & rows ----------
+    // ---------- UI: sheets & rows (kaca iOS) ----------
     private fun rowView(r: Row): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(20), dp(6), dp(8), dp(6)); minimumHeight = dp(48); ripple(this, false)
-        if (r.icon != 0) addView(ImageView(context).apply { setImageResource(r.icon); setColorFilter(cSub) },
-            lp(dp(24), dp(24)).apply { rightMargin = dp(16) })
+        setPadding(dp(20), dp(6), dp(8), dp(6)); minimumHeight = dp(52); ripple(this, false)
+        if (r.icon != 0) addView(ImageView(context).apply { setImageResource(r.icon); setColorFilter(cText) },
+            lp(dp(22), dp(22)).apply { rightMargin = dp(16) })
         val col = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            addView(TextView(context).apply { text = r.title; textSize = 15f; setTextColor(cText)
+            addView(TextView(context).apply { text = r.title; textSize = 16f; setTextColor(cText)
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-            if (r.sub != null) addView(TextView(context).apply { text = r.sub; textSize = 11f; setTextColor(cSub)
+            if (r.sub != null) addView(TextView(context).apply { text = r.sub; textSize = 12f; setTextColor(cSub)
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         }
         addView(col, lp(0, -2, 1f))
@@ -567,7 +600,7 @@ class MainActivity : Activity() {
     }
 
     private fun rowList(rows: List<Row>) = ListView(this).apply {
-        divider = null
+        divider = null; isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
         adapter = object : ArrayAdapter<Row>(this@MainActivity, 0, rows) {
             override fun getView(p: Int, c: View?, g: ViewGroup): View = rowView(getItem(p)!!)
         }
@@ -575,23 +608,23 @@ class MainActivity : Activity() {
 
     private fun sheet(title: String?, body: View, actions: List<Pair<String, () -> Unit>> = emptyList(), h: Float = 0f): Dialog {
         val d = Dialog(this); d.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val rr = dp(20).toFloat()
+        val rr = dp(28).toFloat()
         val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(4))
+            orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(6))
             background = GradientDrawable().apply {
-                setColor(cSurface); setStroke(dp(1), cLine)
+                setColor(cGlass); setStroke(dp(1), cLine)
                 setCornerRadii(floatArrayOf(rr, rr, rr, rr, 0f, 0f, 0f, 0f)) }
         }
-        col.addView(View(this).apply { background = rect(cLine, 2) },
-            lp(dp(36), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(8) })
+        col.addView(View(this).apply { background = rect(cLine, 3) },
+            lp(dp(40), dp(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) })
         if (title != null) col.addView(TextView(this).apply {
-            text = title; textSize = 16f; typeface = MED; setTextColor(cText)
+            text = title; textSize = 18f; typeface = MED; setTextColor(cText)
             setPadding(dp(20), dp(2), dp(20), dp(8)) })
         col.addView(body, if (h > 0f) lp(-1, 0, 1f) else lp(-1, -2))
         if (actions.isNotEmpty()) col.addView(LinearLayout(this).apply {
             gravity = Gravity.END
             for ((l, f) in actions) addView(TextView(context).apply {
-                text = l; setTextColor(cAccent); textSize = 14f; typeface = MED
+                text = l; setTextColor(cAccent); textSize = 15f; typeface = MED
                 setPadding(dp(14), dp(12), dp(14), dp(12)); setOnClickListener { f() } })
         })
         d.setContentView(col)
@@ -600,6 +633,12 @@ class MainActivity : Activity() {
             setLayout(-1, if (h > 0f) (resources.displayMetrics.heightPixels * h).toInt() else -2)
             setWindowAnimations(android.R.style.Animation_InputMethod)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            setDimAmount(0.25f)
+            // Efek kaca: latar halaman di belakang panel diburamkan (Android 12 ke atas)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                val a = attributes; a.blurBehindRadius = 30; attributes = a
+            }
         }
         d.show(); return d
     }
@@ -629,14 +668,14 @@ class MainActivity : Activity() {
             act("Tutup") { d?.dismiss() }), 0.7f)
     }
 
-    // ---------- tab modern: kartu dengan pratinjau web langsung ----------
+    // ---------- tab modern: kartu kaca dengan pratinjau web ----------
     private fun tabsDialog() {
         if (::cur.isInitialized) snap(cur)
         val d = Dialog(this); d.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(cBg) }
         root.addView(TextView(this).apply {
-            text = "Tab (${tabs.size})"; textSize = 18f; typeface = MED; setTextColor(cText)
-            setPadding(dp(20), dp(18), dp(20), dp(10)) }, lp(-1, -2))
+            text = "Tab (${tabs.size})"; textSize = 20f; typeface = MED; setTextColor(cText)
+            setPadding(dp(20), dp(20), dp(20), dp(10)) }, lp(-1, -2))
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), 0, dp(6), dp(12)) }
         var curImg: ImageView? = null
         var i = 0
@@ -652,16 +691,15 @@ class MainActivity : Activity() {
             }
             grid.addView(row, lp(-1, -2)); i += 2
         }
-        root.addView(ScrollView(this).apply { addView(grid) }, lp(-1, 0, 1f))
-        root.addView(View(this).apply { setBackgroundColor(cLine) }, lp(-1, dp(1)))
+        root.addView(sv(grid), lp(-1, 0, 1f))
         root.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(cSurface)
+            orientation = LinearLayout.HORIZONTAL; background = rect(cGlass, 30, cLine)
             fun btn(t: String, f: () -> Unit) = TextView(context).apply {
                 text = t; textSize = 15f; typeface = MED; setTextColor(cText); gravity = Gravity.CENTER
                 ripple(this, false); setOnClickListener { f() } }
             addView(btn("+ Tab baru") { d.dismiss(); newTab(null) }, lp(0, -1, 1f))
             addView(btn("Selesai") { d.dismiss() }, lp(0, -1, 1f))
-        }, lp(-1, dp(52)))
+        }, lp(-1, dp(54)).apply { setMargins(dp(14), dp(6), dp(14), dp(12)) })
 
         // Pratinjau tab aktif diperbarui terus selama pemilih tab terbuka
         val tick = object : Runnable {
@@ -685,14 +723,14 @@ class MainActivity : Activity() {
         val active = w === cur
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rect(cSurface, 14, if (active) cText else cLine, if (active) 2 else 1)
+            background = rect(cField, 20, if (active) cText else cLine, if (active) 2 else 1)
             setOnClickListener { d.dismiss(); show(w) }
         }
         val fav = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER; setImageResource(R.drawable.ic_desktop); setColorFilter(cSub) }
         if (host.isNotEmpty()) loadIcon(host) { b -> fav.clearColorFilter(); fav.setImageBitmap(b) }
         card.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), 0, 0, 0)
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, 0, 0)
             addView(fav, lp(dp(16), dp(16)))
             addView(TextView(context).apply {
                 text = title; textSize = 12f; setTextColor(cText); maxLines = 1
@@ -705,7 +743,7 @@ class MainActivity : Activity() {
         val frame = FrameLayout(this).apply {
             setBackgroundColor(cBg)
             outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(10).toFloat()) } }
+                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat()) } }
             clipToOutline = true
         }
         var img: ImageView? = null
@@ -725,7 +763,7 @@ class MainActivity : Activity() {
         return card to img
     }
 
-    // ---------- menu utama ----------
+    // ---------- menu utama (titik 3): tanpa indikator scrollbar ----------
     private fun menu() {
         var d: Dialog? = null
         val desk = cur.tag == true
@@ -742,17 +780,17 @@ class MainActivity : Activity() {
             r(R.drawable.ic_add, "Tambah ke beranda Voxen", "Situs ini jadi ikon di halaman beranda") { addSiteFromCurrent() },
             r(R.drawable.ic_home, "Tambah ke layar utama", "Ikon situs muncul di layar HP") { addToHome() },
             r(R.drawable.ic_desktop, "Situs desktop: ${if (desk) "aktif" else "mati"}") {
-                cur.tag = !desk; cur.settings.userAgentString = if (!desk) DESKTOP_UA else null
+                cur.tag = !desk; cur.settings.userAgentString = if (!desk) DESKTOP_UA else baseUa
                 if (cur !in homeTabs) cur.reload() },
             r(R.drawable.ic_share, "Bagikan halaman") {
                 startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_TEXT, fullUrl()), "Bagikan")) },
-            r(R.drawable.ic_extension, "Ekstensi", "Pasang dari URL / berkas, hapus manual atau otomatis") { extSheet() },
+            r(R.drawable.ic_extension, "Ekstensi", "Cari & unduh dari sumbernya, hapus manual") { extSheet() },
             r(R.drawable.ic_code, "DevTools", "Konsol, edit HTML, edit langsung, info") { devtoolsSheet() },
             r(R.drawable.ic_settings, "Pengaturan", "Tema, blokir iklan, hapus otomatis, dll") { settingsSheet() }
         )
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; items.forEach { addView(rowView(it)) } }
-        d = sheet(null, ScrollView(this).apply { addView(list) }, h = 0.7f)
+        d = sheet(null, sv(list), h = 0.7f)
     }
 
     // ---------- pengaturan ----------
@@ -789,14 +827,17 @@ class MainActivity : Activity() {
                 WebView.setWebContentsDebuggingEnabled(remoteDbg) },
             r(R.drawable.ic_info, "Info mesin web", "Chrome $wvVer") { webviewDialog() },
             r(R.drawable.ic_delete, "Hapus otomatis saat keluar: ${on(autoClear)}",
-                "Cache, cookie, riwayat, dan tab dibersihkan saat browser ditutup") {
+                "Cache, riwayat, dan tab dibersihkan. Login akun tetap tersimpan") {
                 autoClear = !autoClear; prefs.edit().putBoolean("autoClear", autoClear).apply() },
-            r(R.drawable.ic_delete, "Hapus data sekarang (manual)", "Cache, cookie, dan riwayat") {
-                clearBrowsingData(); toast("Data dihapus") },
+            r(R.drawable.ic_delete, "Hapus cache & riwayat sekarang", "Login akun tidak ikut terhapus") {
+                clearBrowsingData(); toast("Cache dan riwayat dihapus") },
+            r(R.drawable.ic_lock, "Keluar dari semua akun", "Hapus cookie & data login semua situs", false) {
+                confirm("Keluar dari semua akun?", "Anda harus masuk lagi di tiap situs.", "Keluar") {
+                    clearLogins(); if (cur !in homeTabs) cur.reload(); toast("Semua akun dikeluarkan") } },
             r(0, "Perangkat", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})", false) { }
         )
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; items.forEach { addView(rowView(it)) } }
-        d = sheet("Pengaturan", ScrollView(this).apply { addView(list) }, h = 0.75f)
+        d = sheet("Pengaturan", sv(list), h = 0.75f)
     }
 
     // ---------- cari di halaman ----------
@@ -804,10 +845,8 @@ class MainActivity : Activity() {
         if (cur in homeTabs) { toast("Buka situs dulu"); return }
         var d: Dialog? = null
         val info = TextView(this).apply { setTextColor(cSub); textSize = 12f; setPadding(dp(4), dp(6), dp(4), dp(4)) }
-        val input = EditText(this).apply {
-            hint = "Cari teks di halaman"; setTextColor(cText); setHintTextColor(cSub)
-            background = rect(cBg, 12, cLine); setPadding(dp(12), dp(10), dp(12), dp(10))
-            setSingleLine(); textSize = 15f; imeOptions = EditorInfo.IME_ACTION_SEARCH
+        val input = inp("Cari teks di halaman").apply {
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
             setOnEditorActionListener { _, _, _ -> cur.findAllAsync(text.toString()); true }
         }
         cur.setFindListener { active, total, _ ->
@@ -824,7 +863,9 @@ class MainActivity : Activity() {
 
     // ---------- ekstensi ----------
     private data class Ext(val name: String, val host: String, val css: String, val js: String,
-                           val on: Boolean, val exp: Long = 0L)
+                           val on: Boolean, val exp: Long = 0L, val src: String = "", val upd: Long = 0L)
+
+    private data class Remote(val name: String, val desc: String, val code: String, val installs: Long)
 
     private val expChoices = longArrayOf(0L, 1L, 7L, 30L)
     private fun expLabel(days: Long) = if (days == 0L) "tidak" else "$days hari"
@@ -842,7 +883,7 @@ class MainActivity : Activity() {
         val all = (0 until a.length()).map {
             val o = a.getJSONObject(it)
             Ext(o.getString("name"), o.optString("host"), o.optString("css"), o.optString("js"),
-                o.optBoolean("on", true), o.optLong("exp", 0L))
+                o.optBoolean("on", true), o.optLong("exp", 0L), o.optString("src"), o.optLong("upd", 0L))
         }
         val now = System.currentTimeMillis()
         val keep = all.filter { it.exp == 0L || it.exp > now }
@@ -853,7 +894,8 @@ class MainActivity : Activity() {
     private fun saveExts(list: List<Ext>) {
         val a = JSONArray()
         list.forEach { a.put(JSONObject().put("name", it.name).put("host", it.host)
-            .put("css", it.css).put("js", it.js).put("on", it.on).put("exp", it.exp)) }
+            .put("css", it.css).put("js", it.js).put("on", it.on).put("exp", it.exp)
+            .put("src", it.src).put("upd", it.upd)) }
         prefs.edit().putString("exts", a.toString()).apply()
     }
 
@@ -863,6 +905,21 @@ class MainActivity : Activity() {
         return h == e.host || h.endsWith("." + e.host)
     }
 
+    /** Pengganti fungsi GM_* dasar supaya skrip dari sumbernya (Greasy Fork) bisa berjalan. */
+    private val gmShim = "var unsafeWindow=window;" +
+        "function GM_addStyle(c){var s=document.createElement('style');s.textContent=c;(document.head||document.documentElement).appendChild(s);return s}" +
+        "function GM_getValue(k,d){try{var v=localStorage.getItem('__gm_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}}" +
+        "function GM_setValue(k,v){try{localStorage.setItem('__gm_'+k,JSON.stringify(v))}catch(e){}}" +
+        "function GM_deleteValue(k){try{localStorage.removeItem('__gm_'+k)}catch(e){}}" +
+        "function GM_log(){console.log.apply(console,arguments)}" +
+        "function GM_registerMenuCommand(){}" +
+        "function GM_setClipboard(t){try{navigator.clipboard.writeText(t)}catch(e){}}" +
+        "function GM_openInTab(u){window.open(u)}" +
+        "var GM_info={script:{name:'voxen'},scriptHandler:'Voxen'};" +
+        "var GM={info:GM_info,addStyle:GM_addStyle,log:GM_log,openInTab:GM_openInTab,setClipboard:GM_setClipboard," +
+        "getValue:function(k,d){return Promise.resolve(GM_getValue(k,d))},setValue:function(k,v){GM_setValue(k,v);return Promise.resolve()}," +
+        "deleteValue:function(k){GM_deleteValue(k);return Promise.resolve()}};\n"
+
     private fun injectExtensions(v: WebView, u: String) {
         if (!u.startsWith("http")) return
         for (e in loadExts()) {
@@ -870,20 +927,25 @@ class MainActivity : Activity() {
             if (e.css.isNotBlank()) v.evaluateJavascript(
                 "(function(){var s=document.createElement('style');s.textContent=" + JSONObject.quote(e.css) +
                     ";(document.head||document.documentElement).appendChild(s)})();", null)
-            if (e.js.isNotBlank()) v.evaluateJavascript("(function(){\n" + e.js + "\n})();", null)
+            if (e.js.isNotBlank()) {
+                val needShim = e.js.contains("GM_") || e.js.contains("GM.") || e.js.contains("unsafeWindow")
+                v.evaluateJavascript("(function(){\n" + (if (needShim) gmShim else "") + e.js + "\n})();", null)
+            }
         }
     }
 
-    private fun readLimited(s: java.io.InputStream): String? {
-        val buf = ByteArray(512 * 1024 + 1); var n = 0
+    private fun readLimited(s: java.io.InputStream, max: Int = 512 * 1024): String? {
+        val buf = ByteArray(max + 1); var n = 0
         while (n < buf.size) { val r = s.read(buf, n, buf.size - n); if (r < 0) break; n += r }
-        return if (n > 512 * 1024) null else String(buf, 0, n, Charsets.UTF_8)
+        return if (n > max) null else String(buf, 0, n, Charsets.UTF_8)
     }
 
-    private fun fetchText(src: String): String? = try {
+    private fun fetchText(src: String, max: Int = 512 * 1024): String? = try {
         val c = java.net.URL(src).openConnection() as java.net.HttpURLConnection
-        c.connectTimeout = 8000; c.readTimeout = 8000; c.instanceFollowRedirects = true
-        c.inputStream.use { readLimited(it) }
+        c.connectTimeout = 8000; c.readTimeout = 10000; c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Voxen/1.0")
+        c.setRequestProperty("Accept", "application/json, text/javascript, text/plain, */*")
+        c.inputStream.use { readLimited(it, max) }
     } catch (e: Exception) { null }
 
     private fun hostFromMatch(m: String?): String {
@@ -913,14 +975,14 @@ class MainActivity : Activity() {
     }
 
     private fun installFromUrl(u: String) {
-        toast("Mengambil ekstensi...")
+        toast("Mengambil ekstensi dari sumbernya...")
         iconIo.execute {
-            val t = fetchText(u)
+            val t = fetchText(u, 2 * 1024 * 1024)
             val e = if (t != null) parseExt(u, t) else null
             runOnUiThread {
-                if (t == null) toast("Gagal mengambil (atau berkas > 512 KB)")
+                if (t == null) toast("Gagal mengambil (atau berkas > 2 MB)")
                 else if (e == null) toast("Format tidak dikenali")
-                else confirmInstall(e)
+                else confirmInstall(e.copy(src = u, upd = System.currentTimeMillis()))
             }
         }
     }
@@ -938,10 +1000,36 @@ class MainActivity : Activity() {
                 var name = uri.lastPathSegment ?: "ekstensi.js"
                 contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                     if (c.moveToFirst()) name = c.getString(0) ?: name }
-                val txt = contentResolver.openInputStream(uri)?.use { readLimited(it) }
+                val txt = contentResolver.openInputStream(uri)?.use { readLimited(it, 2 * 1024 * 1024) }
                 val e = if (txt != null) parseExt(name, txt) else null
                 runOnUiThread { if (e == null) toast("Berkas tidak valid / terlalu besar") else confirmInstall(e) }
             } catch (ex: Exception) { runOnUiThread { toast("Gagal membaca berkas") } }
+        }
+    }
+
+    /** Periksa & perbarui otomatis ekstensi yang berasal dari sumber (maks. tiap 12 jam). */
+    private fun autoUpdateExts() {
+        val now = System.currentTimeMillis()
+        val due = loadExts().filter { it.src.isNotEmpty() && now - it.upd > 12L * 3600_000L }
+        if (due.isEmpty()) return
+        iconIo.execute {
+            val fresh = mutableMapOf<String, Ext>()
+            for (e in due) {
+                val t = fetchText(e.src, 2 * 1024 * 1024) ?: continue
+                val n = parseExt(e.src, t) ?: continue
+                fresh[e.src] = n
+            }
+            runOnUiThread {
+                val l = loadExts(); var changed = 0
+                for (i in l.indices) {
+                    val e = l[i]; val n = fresh[e.src] ?: continue
+                    if (e.src.isEmpty()) continue
+                    if (n.js != e.js || n.css != e.css) changed++
+                    l[i] = e.copy(css = n.css, js = n.js, upd = now)
+                }
+                saveExts(l)
+                if (changed > 0) toast("$changed ekstensi diperbarui dari sumbernya")
+            }
         }
     }
 
@@ -951,22 +1039,109 @@ class MainActivity : Activity() {
         val now = System.currentTimeMillis()
         val rows = list.mapIndexed { i, e ->
             val left = if (e.exp > 0) " · hapus otomatis ${(e.exp - now) / 86400000L + 1} hari lagi" else ""
+            val from = if (e.src.isNotEmpty()) " · dari sumber" else ""
             Row(R.drawable.ic_extension, (if (e.on) "● " else "○ ") + e.name,
                 (if (e.host.isBlank()) "Semua situs" else e.host) +
-                    (if (e.css.isNotBlank()) " · CSS" else "") + (if (e.js.isNotBlank()) " · JS" else "") + left,
-                { confirm("Hapus ekstensi?", e.name, "Hapus") {
-                    val l = loadExts(); l.remove(e); saveExts(l); d?.dismiss(); extSheet() } },
+                    (if (e.css.isNotBlank()) " · CSS" else "") + (if (e.js.isNotBlank()) " · JS" else "") + from + left,
+                // Hapus manual: langsung terhapus
+                { list.removeAt(i); saveExts(list); d?.dismiss(); extSheet() },
                 { list[i] = e.copy(on = !e.on); saveExts(list); d?.dismiss(); extSheet()
                   if (cur !in homeTabs) cur.reload() })
-        }
+        }.toMutableList()
+        if (list.isNotEmpty()) rows.add(Row(R.drawable.ic_delete, "Hapus semua ekstensi", null, null) {
+            confirm("Hapus semua ekstensi?", "Semua ekstensi akan dihapus.", "Hapus") {
+                saveExts(emptyList()); d?.dismiss(); extSheet() } })
         val body: View = if (rows.isEmpty()) TextView(this).apply {
-            text = "Belum ada ekstensi"; setTextColor(cSub); gravity = Gravity.CENTER; setPadding(0, dp(40), 0, dp(40)) }
+            text = "Belum ada ekstensi. Ketuk Cari untuk mengunduh dari sumbernya."
+            setTextColor(cSub); gravity = Gravity.CENTER; setPadding(dp(20), dp(40), dp(20), dp(40)) }
         else rowList(rows)
         d = sheet("Ekstensi", body, listOf(
+            act("Cari") { d?.dismiss(); extStoreSheet() },
             act("Pasang") { d?.dismiss(); installSheet() },
-            act("Hapus semua") { confirm("Hapus semua ekstensi?", "Semua ekstensi akan dihapus.", "Hapus") {
-                saveExts(emptyList()); d?.dismiss(); extSheet() } },
             act("Tutup") { d?.dismiss() }), 0.7f)
+    }
+
+    // ---------- cari ekstensi langsung dari sumbernya (Greasy Fork) ----------
+    private fun fetchRemote(api: String): List<Remote>? {
+        val t = fetchText(api, 3 * 1024 * 1024) ?: return null
+        return try {
+            val a = JSONArray(t)
+            (0 until a.length()).mapNotNull { i ->
+                val o = a.optJSONObject(i) ?: return@mapNotNull null
+                val code = o.optString("code_url")
+                if (code.isEmpty() || o.optBoolean("deleted", false)) return@mapNotNull null
+                if (o.optString("script_type", "public") != "public") return@mapNotNull null
+                if (!code.substringBefore('?').endsWith(".js")) return@mapNotNull null
+                Remote(o.optString("name"), o.optString("description"), code, o.optLong("total_installs", 0L))
+            }
+        } catch (e: Exception) { null }
+    }
+
+    private fun installRemote(r: Remote, done: () -> Unit) {
+        toast("Mengunduh ${r.name}...")
+        iconIo.execute {
+            val t = fetchText(r.code, 2 * 1024 * 1024)
+            val e = if (t != null) parseExt(r.code, t) else null
+            runOnUiThread {
+                if (e == null) toast("Gagal mengunduh dari sumbernya")
+                else {
+                    val l = loadExts(); l.removeAll { it.src == r.code }
+                    l.add(e.copy(name = r.name.take(40).ifBlank { e.name }, src = r.code, upd = System.currentTimeMillis()))
+                    saveExts(l); toast("Terpasang: ${r.name}"); done()
+                }
+            }
+        }
+    }
+
+    private fun extStoreSheet() {
+        var d: Dialog? = null
+        val input = inp("Cari ekstensi, mis. youtube atau dark mode").apply {
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+        }
+        val status = TextView(this).apply { textSize = 12f; setTextColor(cSub); setPadding(dp(4), dp(8), dp(4), dp(4)) }
+        val holder = FrameLayout(this)
+
+        fun render(res: List<Remote>?, label: String) {
+            holder.removeAllViews()
+            if (res == null) { status.text = "Gagal terhubung ke sumbernya. Cek internet."; return }
+            if (res.isEmpty()) { status.text = "Tidak ada hasil"; return }
+            status.text = "$label (${res.size}) · ketuk untuk memasang"
+            val have = loadExts().map { it.src }.toSet()
+            val rows = res.map { r ->
+                Row(R.drawable.ic_extension, (if (r.code in have) "✓ " else "") + r.name,
+                    (r.desc.take(90)) + " · ${r.installs} pasang", null) {
+                    installRemote(r) { render(res, label) } }
+            }
+            holder.addView(rowList(rows), FrameLayout.LayoutParams(-1, -1))
+        }
+        fun load(api: String, label: String) {
+            status.text = "Mengambil dari sumbernya..."; holder.removeAllViews()
+            iconIo.execute { val res = fetchRemote(api); runOnUiThread { render(res, label) } }
+        }
+        fun search(q: String) {
+            val api = "https://api.greasyfork.org/en/scripts.json?language=js&sort=total_installs" +
+                (if (q.isBlank()) "" else "&q=" + Uri.encode(q))
+            load(api, if (q.isBlank()) "Terpopuler" else "Hasil \"$q\"")
+        }
+        fun forSite() {
+            val h = (if (cur in homeTabs) null else Uri.parse(fullUrl()).host)?.removePrefix("www.")
+            if (h.isNullOrEmpty()) { toast("Buka situs dulu"); return }
+            load("https://api.greasyfork.org/en/scripts/by-site/$h.json", "Untuk $h")
+        }
+        input.setOnEditorActionListener { _, _, _ -> search(input.text.toString()); true }
+
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(input, lp(-1, -2).apply { setMargins(dp(20), dp(4), dp(20), 0) })
+            addView(status, lp(-1, -2).apply { setMargins(dp(16), 0, dp(16), 0) })
+            addView(holder, lp(-1, 0, 1f))
+        }
+        d = sheet("Cari ekstensi", body, listOf(
+            act("Cari") { search(input.text.toString()) },
+            act("Situs ini") { forSite() },
+            act("Kembali") { d?.dismiss(); extSheet() }), 0.85f)
+        // Otomatis tampilkan ekstensi untuk situs yang sedang dibuka, atau yang terpopuler
+        if (cur !in homeTabs && fullUrl().startsWith("http")) forSite() else search("")
     }
 
     private fun installSheet() {
@@ -997,25 +1172,27 @@ class MainActivity : Activity() {
         var d: Dialog? = null
         var days = 0L
         val expTv = TextView(this).apply {
-            textSize = 14f; setTextColor(cText); setPadding(dp(14), dp(10), dp(14), dp(10)); background = rect(cBg, 12, cLine) }
+            textSize = 14f; setTextColor(cText); setPadding(dp(14), dp(10), dp(14), dp(10)); background = rect(cField, 14) }
         fun upd() { expTv.text = "Hapus otomatis: ${expLabel(days)}  (ketuk untuk ganti)" }
         upd()
         expTv.setOnClickListener { days = expChoices[(expChoices.indexOf(days) + 1) % expChoices.size]; upd() }
         val info = TextView(this).apply {
             text = "Nama: ${e.name}\nSitus: ${if (e.host.isBlank()) "Semua situs" else e.host}\n" +
-                "Isi: " + listOfNotNull(if (e.css.isNotBlank()) "CSS" else null, if (e.js.isNotBlank()) "JS" else null).joinToString(" + ")
+                "Isi: " + listOfNotNull(if (e.css.isNotBlank()) "CSS" else null, if (e.js.isNotBlank()) "JS" else null).joinToString(" + ") +
+                (if (e.src.isNotEmpty()) "\nSumber: ${e.src.take(60)} (diperbarui otomatis)" else "")
             textSize = 13f; setTextColor(cSub); setPadding(0, 0, 0, dp(8)) }
         val code = mono().apply {
             text = (e.css + (if (e.css.isNotEmpty() && e.js.isNotEmpty()) "\n\n" else "") + e.js).take(1500) }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), dp(4))
             addView(info, lp(-1, -2)); addView(expTv, lp(-1, -2))
-            addView(ScrollView(context).apply { addView(code) }, lp(-1, 0, 1f).apply { topMargin = dp(8) })
+            addView(sv(code), lp(-1, 0, 1f).apply { topMargin = dp(8) })
         }
         d = sheet("Pasang ekstensi?", body, listOf(
             act("Batal") { d?.dismiss() },
             act("Pasang") {
                 val l = loadExts()
+                if (e.src.isNotEmpty()) l.removeAll { it.src == e.src }
                 l.add(e.copy(exp = if (days > 0) System.currentTimeMillis() + days * 86400000L else 0L))
                 saveExts(l); d?.dismiss(); toast("Ekstensi terpasang"); extSheet()
             }), 0.8f)
@@ -1027,15 +1204,13 @@ class MainActivity : Activity() {
         val hostF = inp("Situs (mis. youtube.com, kosong = semua)", 1, true)
         val cssF = inp("CSS (opsional)", 3, true)
         val jsF = inp("JavaScript (opsional)", 4, true)
-        val body = ScrollView(this).apply {
-            addView(LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), dp(4))
-                addView(nameF, lp(-1, -2))
-                addView(hostF, lp(-1, -2).apply { topMargin = dp(8) })
-                addView(cssF, lp(-1, -2).apply { topMargin = dp(8) })
-                addView(jsF, lp(-1, -2).apply { topMargin = dp(8) })
-            })
-        }
+        val body = sv(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), dp(4))
+            addView(nameF, lp(-1, -2))
+            addView(hostF, lp(-1, -2).apply { topMargin = dp(8) })
+            addView(cssF, lp(-1, -2).apply { topMargin = dp(8) })
+            addView(jsF, lp(-1, -2).apply { topMargin = dp(8) })
+        })
         d = sheet("Ekstensi baru", body, listOf(
             act("Batal") { d?.dismiss(); extSheet() },
             act("Lanjut") {
@@ -1091,13 +1266,13 @@ class MainActivity : Activity() {
     /** Konsol: log halaman + baris perintah untuk menjalankan JavaScript di situs aktif. */
     private fun consoleSheet() {
         var d: Dialog? = null
-        val tv = mono(); val sv = ScrollView(this).apply { addView(tv) }
-        consoleTv = tv; consoleSv = sv
+        val tv = mono(); val sc = sv(tv)
+        consoleTv = tv; consoleSv = sc
         val input = inp("JavaScript: Jalankan, atau Simpan jadi ekstensi situs ini", 2, true)
         renderConsole(tv)
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(4))
-            addView(sv, lp(-1, 0, 1f))
+            addView(sc, lp(-1, 0, 1f))
             addView(input, lp(-1, -2).apply { setMargins(dp(16), dp(6), dp(16), dp(4)) })
         }
         d = sheet("Konsol", body, listOf(
@@ -1155,12 +1330,10 @@ class MainActivity : Activity() {
             cur.evaluateJavascript("(function(){var e=" + selJs(s) + ";if(!e)return 'x';e.remove();return 'ok'})()") { r ->
                 toast(if (r?.contains("ok") == true) "Elemen dihapus" else "Elemen tidak ditemukan"); if (r?.contains("ok") == true) code.setText("") }
         }
-        val body = ScrollView(this).apply {
-            addView(LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(4), dp(16), dp(4))
-                addView(sel, lp(-1, -2)); addView(status, lp(-1, -2)); addView(code, lp(-1, -2))
-            })
-        }
+        val body = sv(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(4), dp(16), dp(4))
+            addView(sel, lp(-1, -2)); addView(status, lp(-1, -2)); addView(code, lp(-1, -2))
+        })
         d = sheet("Edit HTML", body, listOf(
             act("Muat") { load() }, act("Terapkan") { apply() }, act("Hapus") { remove() },
             act("Tutup") { d?.dismiss() }), 0.85f)
@@ -1182,7 +1355,7 @@ class MainActivity : Activity() {
             "URL: " + (c.url ?: "-"),
             "Judul: " + (c.title ?: "-"),
             "Mesin web: Chrome $wvVer",
-            "User-Agent: " + WebSettings.getDefaultUserAgent(this),
+            "User-Agent: $baseUa",
             "Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
             "JavaScript: " + (if (jsOn) "aktif" else "mati"),
             "Blokir iklan: " + (if (adblock) "aktif" else "mati"),
@@ -1193,11 +1366,11 @@ class MainActivity : Activity() {
             "Ekstensi aktif: ${loadExts().count { it.on }}"
         ).joinToString("\n\n")
         var d: Dialog? = null
-        d = sheet("Info halaman", ScrollView(this).apply { addView(mono().apply { this.text = text }) },
+        d = sheet("Info halaman", sv(mono().apply { this.text = text }),
             listOf(act("Tutup") { d?.dismiss() }), 0.7f)
     }
 
-    // ---------- beranda: situs dengan logo asli, bisa tambah / ubah / hapus ----------
+    // ---------- beranda: banner + situs dengan logo asli ----------
     private fun defaultSites() = listOf(
         "Claude AI" to "https://claude.ai",
         "Google" to "https://www.google.com",
@@ -1233,27 +1406,37 @@ class MainActivity : Activity() {
     }
 
     private fun buildHome(): View {
-        val sv = ScrollView(this).apply { setBackgroundColor(cBg); isFillViewport = true }
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(32), dp(16), dp(16)) }
-        homeCol = col
-        sv.addView(col)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(16)) }
+        // Banner (tetap ada): gambar + keterangan di atas panel hitam transparan polos
+        val banner = FrameLayout(this).apply {
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(24).toFloat()) } }
+            clipToOutline = true
+        }
+        banner.addView(ImageView(this).apply { setImageResource(R.drawable.banner); scaleType = ImageView.ScaleType.CENTER_CROP },
+            FrameLayout.LayoutParams(-1, -1))
+        fun tv(t: String, sz: Float, c: Int, top: Int = 0) = TextView(this).apply {
+            text = t; textSize = sz; setTextColor(c); setPadding(0, top, 0, 0) }
+        val txt = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(14))
+            setBackgroundColor(0x99000000.toInt())
+            addView(tv("VOXEN", 22f, Color.WHITE).apply { typeface = MED; letterSpacing = 0.2f })
+            addView(tv("Browser ringan & cepat. Multi-tab, riwayat, bookmark, unduhan, blokir iklan, tema terang/gelap.", 12f, 0xE6FFFFFF.toInt(), dp(2)))
+            addView(tv("by honysepele x devnsepele", 11f, 0xB3FFFFFF.toInt(), dp(6)))
+        }
+        banner.addView(txt, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        col.addView(banner, lp(-1, dp(160)))
+
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        homeCol = grid
+        col.addView(grid, lp(-1, -2).apply { topMargin = dp(10) })
         fillHome()
-        return sv
+        return sv(col, true).apply { setBackgroundColor(cBg) }
     }
 
     private fun fillHome() {
         val col = homeCol ?: return
         col.removeAllViews()
-        col.addView(TextView(this).apply {
-            text = "VOXEN"; textSize = 30f; typeface = MED; setTextColor(cText)
-            letterSpacing = 0.25f; gravity = Gravity.CENTER }, lp(-1, -2))
-        col.addView(TextView(this).apply {
-            text = "browser ringan & cepat"; textSize = 12f; setTextColor(cSub); gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(4)) }, lp(-1, -2))
-        col.addView(TextView(this).apply {
-            text = "by honysepele x devnsepele"; textSize = 10f; setTextColor(cSub); gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(20)) }, lp(-1, -2))
-
         val sites = loadSites()
         val total = sites.size + 1
         var idx = 0
@@ -1282,18 +1465,18 @@ class MainActivity : Activity() {
             setPadding(0, dp(10), 0, dp(6)); ripple(this, false); setOnClickListener { click() }
             if (long != null) setOnLongClickListener { long(); true }
         }
-        val box = FrameLayout(this).apply { background = rect(Color.WHITE, 14, cLine) }
+        val box = FrameLayout(this).apply { background = rect(Color.WHITE, 16, cLine) }
         val img = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(10), dp(10), dp(10), dp(10)) }
         if (host == null) {
-            box.background = rect(cBg, 14, cText, 1)
+            box.background = rect(cField, 16, cLine)
             img.setImageResource(R.drawable.ic_add); img.setColorFilter(cText)
         } else {
             img.setImageResource(R.drawable.ic_desktop); img.setColorFilter(0xFF888888.toInt())
             loadIcon(host) { bmp -> img.clearColorFilter(); img.setImageBitmap(bmp) }
         }
         box.addView(img, FrameLayout.LayoutParams(-1, -1))
-        item.addView(box, lp(dp(52), dp(52)))
+        item.addView(box, lp(dp(54), dp(54)))
         item.addView(TextView(this).apply {
             text = label; textSize = 11f; setTextColor(cSub); gravity = Gravity.CENTER
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(2), dp(6), dp(2), 0) }, lp(-1, -2))
